@@ -6,6 +6,12 @@ Cowrite allows multiple users to edit documents concurrently without merge confl
 
 Conflict-free editing is powered by Yjs (CRDT) over WebSockets via Hocuspocus, with document state persisted to Postgres and live sessions coordinated through Redis.
 
+## Live Demo
+
+- App: https://cowritebyashish.vercel.app
+
+The backend runs on a free tier that sleeps after 15 minutes without traffic, so the first request after idle can take about a minute while the server starts. PDF export is disabled on the hosted demo (see [Known Tradeoffs](#known-tradeoffs)).
+
 ## Architecture
 
 ```mermaid
@@ -43,12 +49,14 @@ WS -.-> Redis
 
 ## Stack
 
-**Frontend:** React, TypeScript, Tiptap, Yjs, TailwindCSS  
-**Backend:** Node.js, Express, Hocuspocus, Prisma, Playwright  
-**Database:** PostgreSQL  
-**Cache:** Redis  
-**Storage:** Cloudinary  
-**AI:** Gemini API
+- **Frontend:** React, TypeScript, Tiptap, Yjs, TailwindCSS
+- **Backend:** Node.js, Express, Hocuspocus, Prisma, Playwright
+- **Database:** PostgreSQL
+- **Cache:** Redis
+- **Storage:** Cloudinary
+- **AI:** Gemini API
+- **Hosting (all free tier):** Vercel (frontend), Render (backend, Docker), Neon (Postgres), Upstash (Redis)
+- **Edge routing:** Caddy reverse proxy inside the backend container
 
 ## Features
 
@@ -171,6 +179,52 @@ Expect 50-client concurrent merges to be noticeably slower (~2-3 ops/sec, hundre
 | `VITE_BACKEND_URL` | Backend Node server URL |
 | `VITE_WS_URL`      | WebSocket server URL    |
 
+## Deployment
+
+The hosted demo runs entirely on free tiers: Vercel (frontend), Render (backend), Neon (Postgres) and Upstash (Redis).
+
+```mermaid
+%%{ init: { "flowchart": { "rankSpacing": 70, "subGraphTitleMargin": { "top": 5, "bottom": 12 } } } }%%
+flowchart TB
+Browser["Browser (React SPA)"]
+
+subgraph Vercel ["Vercel"]
+    Static["Static frontend build"]
+end
+
+subgraph Render ["Render free web service (one Docker container)"]
+    Caddy["Caddy on the public PORT"]
+    API["Express :3000"]
+    WS["Hocuspocus :1234"]
+end
+
+Neon[("Neon Postgres")]
+Upstash[("Upstash Redis")]
+
+Browser -- "loads app" --> Static
+Browser -- "HTTPS /api/*" --> Caddy
+Browser -- "WSS upgrade" --> Caddy
+Caddy -- "/api/*" --> API
+Caddy -- "everything else" --> WS
+API --> Neon
+API --> Upstash
+WS -.-> Neon
+WS -.-> Upstash
+```
+
+### Why a reverse proxy
+
+The server runs two listeners in one process: the Express REST API on port 3000 and the Hocuspocus WebSocket server on port 1234. Most container hosts, including Render, expose a single public port per service.
+
+Instead of changing the application code, a Caddy process runs in the same container and listens on the platform's public `PORT`. It routes by path:
+
+- `/api/*` goes to Express on `localhost:3000`
+- everything else, including WebSocket upgrade requests, goes to Hocuspocus on `localhost:1234`
+
+The client then uses one host for both: `VITE_BACKEND_URL=https://<host>` and `VITE_WS_URL=wss://<host>`.
+
+The relevant files are `server/Caddyfile` and `server/Dockerfile.render`. The default `server/Dockerfile` is for local development only.
+
 ## Known Tradeoffs
 
 - Account deletion cascades owned documents with no collaborator warning, currently avoids orphaned documents with no owner.
@@ -178,6 +232,7 @@ Expect 50-client concurrent merges to be noticeably slower (~2-3 ops/sec, hundre
 - AI requests fall back to a shared server API key with no per-user cost cap, keeps AI usable without requiring every user to bring their own key.
 - Rate limiting uses fixed windows, allowing ~2x burst at window boundaries.
 - User lookup by email can reveal whether an account exists. This is inherent to the global collaborator invite search, and the risk is mitigated through rate limiting.
+- Hosted demo: PDF export is disabled, because headless Chromium does not fit in the 512 MB free instance and `Dockerfile.render` leaves it out. DOCX export works, and PDF export works with the local Docker setup. The free backend sleeps after 15 minutes idle, and startup takes roughly a minute because the server runs TypeScript directly with `tsx`.
 
 ## Future Improvements / TODOs
 
