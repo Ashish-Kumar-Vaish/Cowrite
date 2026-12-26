@@ -80,6 +80,28 @@ export const loginLimiter = createAuthLimiter(
   "Too many login attempts, please try again later",
 );
 
+export const loginAccountLimiter = withRedisGuard(
+  rateLimit({
+    windowMs: authWindowMs,
+    max: authLimit(10, 50),
+    store: makeStore("rl:auth:login-account:"),
+    keyGenerator: (req) =>
+      String(req.body?.identifier ?? "")
+        .trim()
+        .toLowerCase(),
+    skipSuccessfulRequests: true,
+    passOnStoreError: true,
+    handler: (_req, _res, next) => {
+      next(
+        new RateLimitError("Too many login attempts, please try again later"),
+      );
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { forwardedHeader: false },
+  }),
+);
+
 export const refreshLimiter = createAuthLimiter(
   "rl:auth:refresh:",
   30,

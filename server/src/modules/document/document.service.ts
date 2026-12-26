@@ -62,21 +62,43 @@ const pdfWaitQueue: Array<() => void> = [];
 
 async function withPdfSlot<T>(fn: () => Promise<T>): Promise<T> {
   if (activePdfExports >= PDF_MAX_CONCURRENCY) {
-    await new Promise<void>((resolve) => {
-      pdfWaitQueue.push(resolve);
-    });
-  }
+    await new Promise<void>((resolve, reject) => {
+      const waiter = () => {
+        clearTimeout(timer);
+        resolve();
+      };
 
-  activePdfExports += 1;
+      const timer = setTimeout(() => {
+        const index = pdfWaitQueue.indexOf(waiter);
+
+        if (index !== -1) {
+          pdfWaitQueue.splice(index, 1);
+        }
+
+        reject(
+          new ServiceUnavailableError(
+            "PDF export is busy, please try again shortly",
+          ),
+        );
+      }, PDF_TIMEOUT_MS);
+
+      pdfWaitQueue.push(waiter);
+    });
+  } else {
+    activePdfExports += 1;
+  }
 
   try {
     return await fn();
   } finally {
-    activePdfExports -= 1;
     const next = pdfWaitQueue.shift();
 
     if (next) {
+      // Hand the slot directly to the waiter so activePdfExports never drops
+      // and a new request can't sneak past PDF_MAX_CONCURRENCY.
       next();
+    } else {
+      activePdfExports -= 1;
     }
   }
 }

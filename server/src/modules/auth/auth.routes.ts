@@ -4,6 +4,7 @@ import { authenticate } from "../../middleware/auth.js";
 import { validate } from "../../middleware/validate.js";
 import { registerSchema, loginSchema } from "./auth.schema.js";
 import {
+  loginAccountLimiter,
   loginLimiter,
   refreshLimiter,
   registerLimiter,
@@ -22,6 +23,7 @@ router.post(
   "/login",
   loginLimiter,
   validate(loginSchema),
+  loginAccountLimiter,
   authController.login,
 );
 router.post(

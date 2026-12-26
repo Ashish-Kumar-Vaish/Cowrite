@@ -9,22 +9,39 @@ export function usePublicProfile(username: string) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchPublicProfile();
-  }, [username]);
-
-  const fetchPublicProfile = async () => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      const user = await userService.getPublicProfile(username);
-      setUser(user);
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to fetch public profile"));
-    } finally {
-      setLoading(false);
+    if (!username) {
+      return;
     }
-  };
+
+    let cancelled = false;
+
+    const fetchPublicProfile = async () => {
+      setLoading(true);
+      setError(null);
+
+      try {
+        const data = await userService.getPublicProfile(username);
+
+        if (!cancelled) {
+          setUser(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(getErrorMessage(err, "Failed to fetch public profile"));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void fetchPublicProfile();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [username]);
 
   return { user, loading, error };
 }

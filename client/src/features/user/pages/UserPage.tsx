@@ -6,12 +6,11 @@ import { ProfileHeader } from "../components/ProfileHeader";
 
 export function UserPage() {
   const { username } = useParams<{ username: string }>();
+  const { user, loading, error } = usePublicProfile(username ?? "");
 
   if (!username) {
     return <ErrorPage message="Username is required" />;
   }
-
-  const { user, loading, error } = usePublicProfile(username);
 
   if (loading) {
     return <Loading />;
