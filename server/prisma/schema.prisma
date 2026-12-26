@@ -83,6 +83,9 @@ model Document {
   sharedLinks    SharedLink[]
   accessRequests AccessRequest[]
   views          DocumentView[]
+
+  @@index([ownerId, updatedAt])
+  @@index([updatedAt])
 }
 
 model Collaborator {
@@ -96,6 +99,7 @@ model Collaborator {
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([documentId, userId])
+  @@index([userId])
 }
 
 model Comment {
@@ -167,4 +171,5 @@ model DocumentView {
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([documentId, userId])
+  @@index([userId, viewedAt])
 }
