@@ -22,9 +22,7 @@ export const aiService = {
 
     let apiKey: string;
     try {
-      apiKey = decryptSecret(user.geminiApiKey, {
-        allowLegacyPlaintext: true,
-      });
+      apiKey = decryptSecret(user.geminiApiKey);
     } catch {
       throw new ValidationError(
         "Could not read your saved Gemini API key. Please re-enter it in Settings.",

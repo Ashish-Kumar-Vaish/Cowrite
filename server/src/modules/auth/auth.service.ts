@@ -25,6 +25,8 @@ interface GraceCacheEntry {
   familyId: string;
 }
 
+const CONCURRENT_REVOCATION_WINDOW_MS = 2_000;
+
 // Constant dummy hash used to equalize login timing when the user does not exist
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync("timing-equalization-dummy", 10);
 
@@ -55,6 +57,58 @@ async function safeRedisSetEx(
   } catch (err) {
     logger.warn({ err, key }, "Redis SET failed; proceeding without cache");
   }
+}
+
+async function readValidGraceEntry(graceKey: string) {
+  const cachedRaw = await safeRedisGet(graceKey);
+
+  if (!cachedRaw) {
+    return null;
+  }
+
+  const cached = decryptJson<GraceCacheEntry>(cachedRaw);
+
+  if (!cached) {
+    return null;
+  }
+
+  const isFamilyRevoked = await safeRedisGet(
+    `refresh_revoked_family:${cached.familyId}`,
+  );
+
+  if (isFamilyRevoked) {
+    throw new UnauthorizedError("Session revoked, please log in again");
+  }
+
+  return {
+    accessToken: cached.accessToken,
+    refreshToken: cached.refreshToken,
+    userId: cached.userId,
+  };
+}
+
+async function waitForGraceEntry(graceKey: string, familyId: string) {
+  const isFamilyRevoked = await safeRedisGet(
+    `refresh_revoked_family:${familyId}`,
+  );
+
+  if (isFamilyRevoked) {
+    throw new UnauthorizedError("Session revoked, please log in again");
+  }
+
+  // Another request may have just won the DB revoke and be a few ms away
+  // from writing the encrypted grace entry to Redis.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const raced = await readValidGraceEntry(graceKey);
+
+    if (raced) {
+      return raced;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+
+  return null;
 }
 
 export const authService = {
@@ -155,26 +209,10 @@ export const authService = {
     const tokenHash = hashRefreshToken(presentedToken);
     const graceKey = `refresh_grace:${tokenHash}`;
 
-    const cachedRaw = await safeRedisGet(graceKey);
+    const cached = await readValidGraceEntry(graceKey);
 
-    if (cachedRaw) {
-      const cached = decryptJson<GraceCacheEntry>(cachedRaw);
-
-      if (cached) {
-        const isFamilyRevoked = await safeRedisGet(
-          `refresh_revoked_family:${cached.familyId}`,
-        );
-
-        if (isFamilyRevoked) {
-          throw new UnauthorizedError("Session revoked, please log in again");
-        }
-
-        return {
-          accessToken: cached.accessToken,
-          refreshToken: cached.refreshToken,
-          userId: cached.userId,
-        };
-      }
+    if (cached) {
+      return cached;
     }
 
     const stored = await prisma.refreshToken.findUnique({
@@ -186,6 +224,16 @@ export const authService = {
     }
 
     if (stored.revokedAt) {
+      const revokedAgoMs = Date.now() - stored.revokedAt.getTime();
+
+      if (revokedAgoMs < CONCURRENT_REVOCATION_WINDOW_MS) {
+        const raced = await waitForGraceEntry(graceKey, stored.familyId);
+
+        if (raced) {
+          return raced;
+        }
+      }
+
       await revokeFamily(stored.familyId);
 
       throw new UnauthorizedError(
@@ -228,34 +276,10 @@ export const authService = {
     });
 
     if (!rotated) {
-      // Another request just won the atomic DB update and may still be
-      // 1–5ms away from writing the encrypted grace entry to Redis.
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const racedRaw = await safeRedisGet(graceKey);
+      const raced = await waitForGraceEntry(graceKey, stored.familyId);
 
-        if (racedRaw) {
-          const raced = decryptJson<GraceCacheEntry>(racedRaw);
-
-          if (raced) {
-            const isFamilyRevoked = await safeRedisGet(
-              `refresh_revoked_family:${raced.familyId}`,
-            );
-
-            if (isFamilyRevoked) {
-              throw new UnauthorizedError(
-                "Session revoked, please log in again",
-              );
-            }
-
-            return {
-              accessToken: raced.accessToken,
-              refreshToken: raced.refreshToken,
-              userId: raced.userId,
-            };
-          }
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 20));
+      if (raced) {
+        return raced;
       }
 
       await revokeFamily(stored.familyId);
