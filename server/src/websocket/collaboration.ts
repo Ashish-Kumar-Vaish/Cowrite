@@ -15,14 +15,20 @@ import { logger } from "../config/logger.js";
 
 const TWO_MINUTES = 2 * 60 * 1000;
 
+const redisOpts = getRedisConnectionOptions();
+
 export const collaborationServer = new Server({
   port: env.WS_PORT,
   debounce: 2000, // 2 seconds
   maxDebounce: 10000, // 10 seconds
   extensions: [
     new Redis({
-      ...getRedisConnectionOptions(),
+      host: redisOpts.host,
+      port: redisOpts.port,
       options: {
+        ...(redisOpts.username ? { username: redisOpts.username } : {}),
+        ...(redisOpts.password ? { password: redisOpts.password } : {}),
+        ...(redisOpts.tls ? { tls: redisOpts.tls } : {}),
         retryStrategy: (times) => Math.min(times * 500, 3000),
         maxRetriesPerRequest: null, // Retry indefinitely per request
       },

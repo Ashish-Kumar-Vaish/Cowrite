@@ -42,9 +42,9 @@ export function DocumentPage() {
   const providerRef = useRef<HocuspocusProvider | null>(null);
 
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { document, loading, error, errorStatus, setDocument, refetch } =
-    useDocument(id ?? "");
+    useDocument(id ?? "", !authLoading);
 
   const {
     comments,
@@ -52,14 +52,14 @@ export function DocumentPage() {
     loading: commentsLoading,
     error: commentsError,
     refetch: refetchComments,
-  } = useComments(id ?? "", !!user);
+  } = useComments(id ?? "", !authLoading && !!user);
 
   // Move 403 redirect out of render phase
   useEffect(() => {
-    if (error && errorStatus === 403 && id) {
+    if (!authLoading && error && errorStatus === 403 && id) {
       navigate(`/document/${id}/request-access`, { replace: true });
     }
-  }, [error, errorStatus, id, navigate]);
+  }, [authLoading, error, errorStatus, id, navigate]);
 
   const isCollaborator =
     document?.collaborators?.some((c) => c.user.id === user?.id) ?? false;
@@ -163,7 +163,7 @@ export function DocumentPage() {
     return <ErrorPage message="Invalid document id" />;
   }
 
-  if (loading) {
+  if (authLoading || loading) {
     return <Loading />;
   }
 

@@ -3,7 +3,7 @@ import { documentService } from "../document.service";
 import type { Document } from "../document.types";
 import { getErrorMessage } from "../../../utils/getErrorMessage";
 
-export function useDocument(id: string) {
+export function useDocument(id: string, enabled = true) {
   const [document, setDocument] = useState<Document | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -11,6 +11,10 @@ export function useDocument(id: string) {
   const isInitialLoad = useRef(true);
 
   const fetchDocument = useCallback(async () => {
+    if (!id || !enabled) {
+      return;
+    }
+
     if (isInitialLoad.current) {
       setLoading(true);
     }
@@ -30,12 +34,16 @@ export function useDocument(id: string) {
       setLoading(false);
       isInitialLoad.current = false;
     }
-  }, [id]);
+  }, [id, enabled]);
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     isInitialLoad.current = true;
     fetchDocument();
-  }, [fetchDocument]);
+  }, [fetchDocument, enabled]);
 
   return {
     document,
