@@ -143,8 +143,6 @@ export function LandingPage() {
                 stat.bg,
               )}
             >
-              <stat.icon size={20} strokeWidth={2.5} />
-
               <p className="font-black text-5xl leading-none">
                 <CountUp end={stat.value} />
                 {stat.suffix}
@@ -152,8 +150,9 @@ export function LandingPage() {
 
               <p
                 className="text-sm font-bold uppercase tracking-wider text-black/50 
-                leading-snug"
+                leading-snug flex gap-2 items-start"
               >
+                <stat.icon size={16} strokeWidth={2.5} className="shrink-0" />
                 {stat.label}
               </p>
             </div>
@@ -235,28 +234,25 @@ export function LandingPage() {
                 className="bg-black hover:bg-rose-400 p-6 flex flex-col gap-4 
                 transition-colors duration-100 cursor-default group"
               >
-                <item.icon
-                  size={20}
-                  strokeWidth={2.5}
-                  className="text-white/40 group-hover:text-black transition-colors 
-                  duration-100"
-                />
+                <h3
+                  className="text-lg text-white font-black group-hover:text-black 
+                    transition-colors duration-100 flex gap-2 items-center"
+                >
+                  <item.icon
+                    size={20}
+                    strokeWidth={2.5}
+                    className="text-zinc-700 group-hover:text-black transition-colors 
+                    duration-100 shrink-0"
+                  />
+                  {item.label}
+                </h3>
 
-                <div>
-                  <h3
-                    className="text-lg text-white font-black  mb-1 group-hover:text-black 
+                <p
+                  className="text-sm text-white/40 font-medium group-hover:text-black/60 
                     transition-colors duration-100"
-                  >
-                    {item.label}
-                  </h3>
-
-                  <p
-                    className="text-sm text-white/40 font-medium group-hover:text-black/60 
-                    transition-colors duration-100"
-                  >
-                    {item.desc}
-                  </p>
-                </div>
+                >
+                  {item.desc}
+                </p>
               </div>
             ))}
           </div>
@@ -278,7 +274,7 @@ export function LandingPage() {
             </h2>
           </div>
 
-          <div className="brutal-card overflow-hidden">
+          <div className="card p-0 overflow-hidden">
             <div className="grid grid-cols-3 bg-black text-white border-b-3 border-black">
               <div className="p-4 text-xs font-black uppercase tracking-widest text-white/50">
                 Feature
@@ -288,7 +284,7 @@ export function LandingPage() {
                 className="p-4 text-xs font-black uppercase tracking-widest border-l-3 
                 border-white/10 text-center text-pink-300"
               >
-                This app
+                Cowrite
               </div>
 
               <div
@@ -338,7 +334,7 @@ export function LandingPage() {
       <section className="bg-amber-50 border-b-4 border-black px-6 py-24">
         <div className="max-w-6xl mx-auto">
           <div
-            className="brutal-card bg-yellow-300 p-10 md:p-16 flex flex-col md:flex-row 
+            className="card bg-yellow-300 p-10 md:p-16 flex flex-col md:flex-row 
             items-start md:items-center justify-between gap-10"
           >
             <div>

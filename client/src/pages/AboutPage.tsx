@@ -184,26 +184,11 @@ export function AboutPage() {
                   <span
                     className={cn(
                       "font-black text-6xl leading-none shrink-0 w-16 transition-colors",
-                      isHovered ? "text-black/15" : "text-white/10",
+                      isHovered ? "text-zinc-700" : "text-zinc-900",
                     )}
                   >
                     {String(i + 1).padStart(2, "0")}
                   </span>
-
-                  <div
-                    className={cn(
-                      "w-12 h-12 border-3 flex items-center justify-center shrink-0 transition-colors",
-                      isHovered ? "border-black" : "border-white/20",
-                    )}
-                  >
-                    <feature.icon
-                      size={20}
-                      className={cn(
-                        "transition-colors",
-                        isHovered ? "text-black" : "text-white/60",
-                      )}
-                    />
-                  </div>
 
                   <div className="flex-1">
                     <h3
