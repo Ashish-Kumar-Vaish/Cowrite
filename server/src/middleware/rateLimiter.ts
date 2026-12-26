@@ -62,6 +62,7 @@ const createAuthLimiter = (
       },
       standardHeaders: true,
       legacyHeaders: false,
+      validate: { forwardedHeader: false },
     }),
   );
 
@@ -98,6 +99,7 @@ export const aiLimiter = withRedisGuard(
     },
     standardHeaders: true,
     legacyHeaders: false,
+    validate: { forwardedHeader: false },
   }),
 );
 
@@ -113,6 +115,7 @@ export const searchLimiter = withRedisGuard(
     },
     standardHeaders: true,
     legacyHeaders: false,
+    validate: { forwardedHeader: false },
   }),
 );
 
@@ -128,5 +131,6 @@ export const exportLimiter = withRedisGuard(
     },
     standardHeaders: true,
     legacyHeaders: false,
+    validate: { forwardedHeader: false },
   }),
 );
