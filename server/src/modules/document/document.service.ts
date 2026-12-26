@@ -37,6 +37,26 @@ import {
 const PDF_MAX_CONCURRENCY = 2;
 const PDF_TIMEOUT_MS = 15_000;
 
+const DOCUMENT_LIST_SELECT = {
+  id: true,
+  title: true,
+  isPublic: true,
+  ownerId: true,
+  createdAt: true,
+  updatedAt: true,
+  owner: {
+    select: { id: true, name: true, username: true, avatar: true },
+  },
+  collaborators: {
+    select: {
+      role: true,
+      user: {
+        select: { id: true, name: true, username: true, avatar: true },
+      },
+    },
+  },
+} as const;
+
 let activePdfExports = 0;
 const pdfWaitQueue: Array<() => void> = [];
 
@@ -106,25 +126,7 @@ export const documentService = {
     const [documents, total] = await prisma.$transaction([
       prisma.document.findMany({
         where,
-        select: {
-          id: true,
-          title: true,
-          isPublic: true,
-          ownerId: true,
-          createdAt: true,
-          updatedAt: true,
-          owner: {
-            select: { id: true, name: true, username: true, avatar: true },
-          },
-          collaborators: {
-            select: {
-              role: true,
-              user: {
-                select: { id: true, name: true, username: true, avatar: true },
-              },
-            },
-          },
-        },
+        select: DOCUMENT_LIST_SELECT,
         orderBy: { updatedAt: "desc" },
         skip,
         take: limit,
@@ -166,45 +168,16 @@ export const documentService = {
         orderBy: { viewedAt: "desc" },
         skip,
         take: limit,
+        select: {
+          document: {
+            select: DOCUMENT_LIST_SELECT,
+          },
+        },
       }),
     ]);
 
-    const documentIds = views.map((view) => view.documentId);
-
-    const documents = await prisma.document.findMany({
-      where: {
-        id: { in: documentIds },
-        OR: [
-          { isPublic: true },
-          { ownerId: userId },
-          { collaborators: { some: { userId } } },
-        ],
-      },
-      include: {
-        owner: {
-          select: { id: true, name: true, username: true, avatar: true },
-        },
-        collaborators: {
-          select: {
-            role: true,
-            user: {
-              select: { id: true, name: true, username: true, avatar: true },
-            },
-          },
-        },
-      },
-    });
-
-    const documentMap = new Map(
-      documents.map((document) => [document.id, document]),
-    );
-
-    const orderedDocuments = documentIds
-      .map((id) => documentMap.get(id))
-      .filter((doc): doc is NonNullable<typeof doc> => doc !== undefined);
-
     return {
-      documents: orderedDocuments,
+      documents: views.map((view) => view.document),
       total,
       hasMore: skip + limit < total,
     };
@@ -213,18 +186,7 @@ export const documentService = {
   async getDocument(documentId: string, userId?: string) {
     const document = await prisma.document.findUnique({
       where: { id: documentId },
-      include: {
-        owner: {
-          select: { id: true, name: true, username: true, avatar: true },
-        },
-        collaborators: {
-          include: {
-            user: {
-              select: { id: true, name: true, username: true, avatar: true },
-            },
-          },
-        },
-      },
+      select: DOCUMENT_LIST_SELECT,
     });
 
     if (!document) {
@@ -269,6 +231,7 @@ export const documentService = {
   ) {
     const document = await prisma.document.findUnique({
       where: { id: documentId },
+      select: { id: true, title: true, ownerId: true },
     });
 
     if (!document) {
@@ -286,6 +249,7 @@ export const documentService = {
   async deleteDocument(documentId: string, userId: string) {
     const document = await prisma.document.findUnique({
       where: { id: documentId },
+      select: { id: true, ownerId: true },
     });
 
     if (!document) {
@@ -305,6 +269,7 @@ export const documentService = {
   ) {
     const document = await prisma.document.findUnique({
       where: { id: documentId },
+      select: { id: true, ownerId: true },
     });
 
     if (!document) {
@@ -330,6 +295,7 @@ export const documentService = {
   ) {
     const document = await prisma.document.findUnique({
       where: { id: documentId },
+      select: { id: true, ownerId: true },
     });
 
     if (!document) {
@@ -378,6 +344,7 @@ export const documentService = {
   ) {
     const document = await prisma.document.findUnique({
       where: { id: documentId },
+      select: { id: true, ownerId: true },
     });
 
     if (!document) {

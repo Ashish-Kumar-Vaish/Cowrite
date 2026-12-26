@@ -17,6 +17,17 @@ const TWO_MINUTES = 2 * 60 * 1000;
 
 const redisOpts = getRedisConnectionOptions();
 
+const AUTH_DOCUMENT_SELECT = {
+  ownerId: true,
+  isPublic: true,
+  collaborators: {
+    select: {
+      userId: true,
+      role: true,
+    },
+  },
+} as const;
+
 export const collaborationServer = new Server({
   port: env.WS_PORT,
   debounce: 2000, // 2 seconds
@@ -42,7 +53,7 @@ export const collaborationServer = new Server({
   }: onAuthenticatePayload) {
     const document = await prisma.document.findUnique({
       where: { id: documentName },
-      include: { collaborators: true },
+      select: AUTH_DOCUMENT_SELECT,
     });
 
     if (!document) {
@@ -115,7 +126,7 @@ export const collaborationServer = new Server({
   async onTokenSync({ token, documentName, connection }) {
     const document = await prisma.document.findUnique({
       where: { id: documentName },
-      include: { collaborators: true },
+      select: AUTH_DOCUMENT_SELECT,
     });
 
     if (!document) {
@@ -191,6 +202,7 @@ export const collaborationServer = new Server({
     try {
       const doc = await prisma.document.findUnique({
         where: { id: documentName },
+        select: { content: true },
       });
 
       if (doc?.content) {
