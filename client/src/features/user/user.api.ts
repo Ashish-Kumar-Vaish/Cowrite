@@ -45,5 +45,5 @@ export const deleteAccount = () => {
 };
 
 export const updateGeminiApiKey = (apiKey: string | null) => {
-  return httpClient.put<AuthUser>("/api/user/gemini-key", { apiKey });
+  return httpClient.put<AuthUser>("/api/user/me/gemini-key", { apiKey });
 };

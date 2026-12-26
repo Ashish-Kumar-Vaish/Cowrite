@@ -1,4 +1,5 @@
 import type { Response, NextFunction } from "express";
+import multer from "multer";
 import { AppError, ValidationError } from "../error.js";
 import { logger } from "../config/logger.js";
 import { isDev } from "../config/env.js";
@@ -10,6 +11,19 @@ export function errorHandler(
   res: Response,
   next: NextFunction,
 ) {
+  if (err instanceof multer.MulterError) {
+    const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "File is too large (max 2MB)"
+        : err.message;
+
+    return res.status(status).json({
+      code: err.code,
+      message,
+    });
+  }
+
   if (err instanceof AppError) {
     if (err.status >= 500) {
       logger.error({ err, path: req.path, method: req.method }, err.message);

@@ -15,6 +15,8 @@ import {
 import { Prisma } from "../../../generated/prisma/client.js";
 import jwt from "jsonwebtoken";
 import { redis } from "../../config/redis.js";
+import { logger } from "../../config/logger.js";
+import { encryptSecret } from "../../utils/crypto.js";
 
 export const userService = {
   async getPublicProfile(username: string) {
@@ -110,21 +112,8 @@ export const userService = {
       throw new NotFoundError("User not found");
     }
 
-    if (existing?.avatar?.includes("cloudinary")) {
-      // TODO: breaks if URL format changes
-      // instead of extracting public id store the public id in db
-      // and construct the url here
-      const publicId = existing.avatar
-        .split("/")
-        .slice(-2)
-        .join("/")
-        .split(".")[0];
-
-      if (publicId) {
-        await cloudinary.uploader.destroy(publicId);
-      }
-    }
-
+    // Upload the new avatar BEFORE deleting the old one so a failed upload
+    // never leaves the user with a broken avatar.
     const url = await new Promise<string>((resolve, reject) => {
       const stream = cloudinary.uploader.upload_stream(
         { folder: "avatars", public_id: userId, overwrite: true },
@@ -140,7 +129,7 @@ export const userService = {
       stream.end(buffer);
     });
 
-    return prisma.user.update({
+    const updated = await prisma.user.update({
       where: { id: userId },
       data: { avatar: url },
       select: {
@@ -153,6 +142,22 @@ export const userService = {
         createdAt: true,
       },
     });
+
+    if (existing.avatar?.includes("cloudinary") && existing.avatar !== url) {
+      const publicId = existing.avatar
+        .split("/")
+        .slice(-2)
+        .join("/")
+        .split(".")[0];
+
+      if (publicId && publicId !== `avatars/${userId}`) {
+        await cloudinary.uploader.destroy(publicId).catch((err) => {
+          logger.warn({ err, userId }, "Failed to destroy previous avatar");
+        });
+      }
+    }
+
+    return updated;
   },
 
   async updateEmail(userId: string, data: UpdateEmailInput) {
@@ -217,10 +222,37 @@ export const userService = {
 
     const hashed = await bcrypt.hash(data.newPassword, 10);
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: { password: hashed },
+    const activeFamilies = await prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null },
+      select: { familyId: true },
+      distinct: ["familyId"],
     });
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: userId },
+        data: { password: hashed },
+      }),
+      prisma.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+
+    try {
+      if (redis.status === "ready") {
+        await Promise.all(
+          activeFamilies.map(({ familyId }) =>
+            redis.set(`refresh_revoked_family:${familyId}`, "1", "EX", 15),
+          ),
+        );
+      }
+    } catch (err) {
+      logger.warn(
+        { err, userId },
+        "Failed to mark revoked families in Redis after password update",
+      );
+    }
   },
 
   async deleteAccount(userId: string, token: string) {
@@ -243,7 +275,16 @@ export const userService = {
       const ttl = decoded.exp - Math.floor(Date.now() / 1000);
 
       if (ttl > 0) {
-        await redis.set(`blacklist:${token}`, "1", "EX", ttl);
+        try {
+          if (redis.status === "ready") {
+            await redis.set(`blacklist:${token}`, "1", "EX", ttl);
+          }
+        } catch (err) {
+          logger.warn(
+            { err, userId },
+            "Redis unavailable while blacklisting deleted account token",
+          );
+        }
       }
     }
 
@@ -258,10 +299,12 @@ export const userService = {
           apiKey.slice(-4)
         : apiKey;
 
+    const encryptedKey = apiKey ? encryptSecret(apiKey) : null;
+
     return prisma.user.update({
       where: { id: userId },
       data: {
-        geminiApiKey: apiKey,
+        geminiApiKey: encryptedKey,
         geminiKeyHint: hint,
       },
       select: {

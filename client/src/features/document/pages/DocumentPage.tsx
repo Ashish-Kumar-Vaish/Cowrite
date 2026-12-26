@@ -1,5 +1,7 @@
 import { useNavigate, useParams } from "react-router-dom";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type * as Y from "yjs";
+import type { HocuspocusProvider } from "@hocuspocus/provider";
 import { useDocument } from "../hooks/useDocument";
 import { Loading } from "../../../components/ui/Loading";
 import { documentService } from "../document.service";
@@ -20,6 +22,8 @@ import {
   clearPendingCommentRange,
   setPendingCommentRange,
 } from "../../editor/extensions/PendingCommentHighlight";
+import { useDocumentMeta } from "../../editor";
+import { logger } from "../../../lib/logger";
 
 export function DocumentPage() {
   const navigate = useNavigate();
@@ -29,9 +33,13 @@ export function DocumentPage() {
   const [showComments, setShowComments] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
   const [connected, setConnected] = useState(false);
+  const [hasConnected, setHasConnected] = useState(false);
   const [synced, setSynced] = useState(false);
+  const [unsyncedChanges, setUnsyncedChanges] = useState(0);
   const [editor, setEditor] = useState<TiptapEditor | null>(null);
   const [awarenessUsers, setAwarenessUsers] = useState<AwarenessUser[]>([]);
+  const [ydoc, setYdoc] = useState<Y.Doc | null>(null);
+  const providerRef = useRef<HocuspocusProvider | null>(null);
 
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
@@ -44,7 +52,14 @@ export function DocumentPage() {
     loading: commentsLoading,
     error: commentsError,
     refetch: refetchComments,
-  } = useComments(id ?? "");
+  } = useComments(id ?? "", !!user);
+
+  // Move 403 redirect out of render phase
+  useEffect(() => {
+    if (error && errorStatus === 403 && id) {
+      navigate(`/document/${id}/request-access`, { replace: true });
+    }
+  }, [error, errorStatus, id, navigate]);
 
   const isCollaborator =
     document?.collaborators?.some((c) => c.user.id === user?.id) ?? false;
@@ -60,26 +75,72 @@ export function DocumentPage() {
   const canSave = !!(isOwner || isEditor);
   const canComment = !!(isOwner || isEditor || isViewer);
 
-  const handleAwarenessChange = useCallback(async () => {
-    await refetch();
-  }, []);
+  const handleProviderReady = useCallback(
+    (nextYdoc: Y.Doc | null, nextProvider: HocuspocusProvider | null) => {
+      setYdoc(nextYdoc);
+      providerRef.current = nextProvider;
+    },
+    [],
+  );
 
-  const handleTitleChange = (newTitle: string) => {
-    if (!document || isAnonymous || isViewer) {
-      return;
+  // Immediately re-sync the live WebSocket's server-side readOnly flag AND
+  // refresh REST document state whenever collaborators or visibility change.
+  const handlePermissionsChanged = useCallback(() => {
+    void refetch();
+
+    if (providerRef.current) {
+      providerRef.current.sendToken().catch((err) => {
+        logger.error(
+          { err, id },
+          "Failed to resync WS token after permission change",
+        );
+      });
     }
+  }, [refetch, id]);
 
-    setDocument({ ...document, title: newTitle });
-    debouncedSaveTitle(newTitle);
-  };
+  const handleCommentsChanged = useCallback(() => {
+    if (user) {
+      void refetchComments();
+    }
+  }, [refetchComments, user]);
+
+  const { title: liveTitle, setTitle: setLiveTitle } = useDocumentMeta(
+    ydoc,
+    synced,
+    handlePermissionsChanged,
+    handleCommentsChanged,
+  );
+
+  useEffect(() => {
+    if (synced && liveTitle === null && document?.title) {
+      setLiveTitle(document.title, true);
+    }
+  }, [synced, liveTitle, document?.title, setLiveTitle]);
+
+  const displayTitle = liveTitle ?? document?.title ?? "";
 
   const debouncedSaveTitle = useDebouncedCallback(async (newTitle: string) => {
     if (!id) {
       return;
     }
 
-    await documentService.updateDocumentTitle(id, { title: newTitle });
+    const titleToSave = newTitle.trim() || "Untitled";
+
+    try {
+      await documentService.updateDocumentTitle(id, { title: titleToSave });
+    } catch (err) {
+      logger.error({ err, id }, "Failed to save document title");
+    }
   }, 2000);
+
+  const handleTitleChange = (newTitle: string) => {
+    if (!document || !canSave) {
+      return;
+    }
+
+    setLiveTitle(newTitle);
+    debouncedSaveTitle(newTitle);
+  };
 
   const handleOpenComments = () => {
     if (editor && !editor.isDestroyed && !editor.state.selection.empty) {
@@ -108,7 +169,6 @@ export function DocumentPage() {
 
   if (error) {
     if (errorStatus === 403) {
-      navigate(`/document/${id}/request-access`, { replace: true });
       return null;
     }
 
@@ -122,14 +182,15 @@ export function DocumentPage() {
   return (
     <div>
       <DocumentHeader
-        document={document}
+        document={{ ...document, title: displayTitle }}
         connected={connected}
+        hasConnected={hasConnected}
         synced={synced}
+        unsyncedChanges={unsyncedChanges}
         canSave={canSave}
         isOwner={isOwner}
         isViewer={isViewer}
         isEditor={isEditor}
-        isAnonymous={isAnonymous}
         onTitleChange={handleTitleChange}
         onSettingsOpen={() => setShowSettings(true)}
         onHistoryOpen={() => setShowVersions(true)}
@@ -183,9 +244,11 @@ export function DocumentPage() {
         onZoomIn={() => setZoom((z) => Math.min(200, z + 10))}
         onZoomOut={() => setZoom((z) => Math.max(50, z - 10))}
         onZoomReset={() => setZoom(100)}
-        onAwarenessChange={handleAwarenessChange}
+        onProviderReady={handleProviderReady}
         onConnectedChange={setConnected}
+        onHasConnectedChange={setHasConnected}
         onSyncedChange={setSynced}
+        onUnsyncedChangesChange={setUnsyncedChanges}
         onEditorReady={setEditor}
         onAwarenessUsers={setAwarenessUsers}
         onOpenComments={handleOpenComments}
@@ -205,12 +268,11 @@ export function DocumentPage() {
           documentId={id}
           isOwner={isOwner}
           onClose={() => setShowVersions(false)}
-          onRestore={(version) => {
-            setDocument((prev) =>
-              prev ? { ...prev, title: version.title } : prev,
-            );
+          onRestore={() => {
+            debouncedSaveTitle.cancel();
             setShowVersions(false);
             setEditorKey((k) => k + 1);
+            void refetch();
           }}
         />
       )}

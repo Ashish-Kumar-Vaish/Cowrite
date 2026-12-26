@@ -1,9 +1,51 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import * as Y from "yjs";
 import supertest from "supertest";
 import app from "../app.js";
 import { prisma } from "../config/db.js";
+import { logger } from "../config/logger.js";
 
 const request = supertest(app);
+
+async function waitForPermissionsVersion(
+  targetDocumentId: string,
+  expectedVersion: number,
+  timeoutMs = 8000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const document = await prisma.document.findUnique({
+      where: { id: targetDocumentId },
+      select: { content: true },
+    });
+
+    if (document?.content) {
+      const ydoc = new Y.Doc();
+
+      try {
+        Y.applyUpdate(ydoc, Buffer.from(document.content, "base64"));
+
+        if (
+          ydoc.getMap<string | number>("meta").get("permissionsVersion") ===
+          expectedVersion
+        ) {
+          return;
+        }
+      } catch {
+        // The collaboration update may not have been persisted yet.
+      } finally {
+        ydoc.destroy();
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error(
+    `Document ${targetDocumentId} did not persist permissionsVersion ${expectedVersion} within ${timeoutMs}ms`,
+  );
+}
 
 const owner = {
   name: "Comment Owner",
@@ -37,7 +79,9 @@ let replyId: string;
 beforeAll(async () => {
   await prisma.user.deleteMany({
     where: {
-      email: { in: [owner.email, collaborator.email, outsider.email] },
+      email: {
+        in: [owner.email, collaborator.email, outsider.email],
+      },
     },
   });
 
@@ -47,9 +91,14 @@ beforeAll(async () => {
     request.post("/api/auth/register").send(outsider),
   ]);
 
+  expect(ownerRes.status).toBe(201);
+  expect(collabRes.status).toBe(201);
+  expect(outsiderRes.status).toBe(201);
+
   ownerToken = ownerRes.body.token;
   collaboratorToken = collabRes.body.token;
   outsiderToken = outsiderRes.body.token;
+
   collaboratorId = collabRes.body.user.id;
 
   const docRes = await request
@@ -57,24 +106,74 @@ beforeAll(async () => {
     .set("Authorization", `Bearer ${ownerToken}`)
     .send({ title: "Comment Test Doc" });
 
+  expect(docRes.status).toBe(201);
+
   documentId = docRes.body.id;
 
-  await request
-    .post(`/api/document/${documentId}/collaborator`)
-    .set("Authorization", `Bearer ${ownerToken}`)
-    .send({ userId: collaboratorId, role: "EDITOR" });
+  const versionsBeforePermissionUpdate = await prisma.documentVersion.count({
+    where: { documentId },
+  });
+
+  const collaborationErrorSpy = vi.spyOn(logger, "error");
+
+  try {
+    const collaboratorRes = await request
+      .post(`/api/document/${documentId}/collaborator`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({
+        userId: collaboratorId,
+        role: "EDITOR",
+      });
+
+    expect([200, 201]).toContain(collaboratorRes.status);
+
+    await waitForPermissionsVersion(documentId, 1);
+
+    const versionsAfterPermissionUpdate = await prisma.documentVersion.count({
+      where: { documentId },
+    });
+
+    expect(versionsAfterPermissionUpdate).toBe(versionsBeforePermissionUpdate);
+
+    expect(collaborationErrorSpy).not.toHaveBeenCalled();
+  } finally {
+    collaborationErrorSpy.mockRestore();
+  }
 });
 
 afterAll(async () => {
   await prisma.user.deleteMany({
     where: {
-      email: { in: [owner.email, collaborator.email, outsider.email] },
+      email: {
+        in: [owner.email, collaborator.email, outsider.email],
+      },
     },
   });
 });
 
 describe("Comments", () => {
   describe("POST /api/comment/:documentId", () => {
+    it("should reject whitespace-only comment content", async () => {
+      const res = await request
+        .post(`/api/comment/${documentId}`)
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ content: "   " });
+
+      expect(res.status).toBe(400);
+    });
+
+    it("should reject selectedText exceeding max length", async () => {
+      const res = await request
+        .post(`/api/comment/${documentId}`)
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({
+          content: "Valid comment",
+          selectedText: "a".repeat(2001),
+        });
+
+      expect(res.status).toBe(400);
+    });
+
     it("should allow owner to create a comment", async () => {
       const res = await request
         .post(`/api/comment/${documentId}`)
@@ -83,6 +182,7 @@ describe("Comments", () => {
 
       expect(res.status).toBe(201);
       expect(res.body.content).toBe("Owner comment");
+
       commentId = res.body.id;
     });
 
@@ -99,10 +199,14 @@ describe("Comments", () => {
       const res = await request
         .post(`/api/comment/${documentId}`)
         .set("Authorization", `Bearer ${ownerToken}`)
-        .send({ content: "Reply comment", parentId: commentId });
+        .send({
+          content: "Reply comment",
+          parentId: commentId,
+        });
 
       expect(res.status).toBe(201);
       expect(res.body.parentId).toBe(commentId);
+
       replyId = res.body.id;
     });
 
@@ -110,7 +214,10 @@ describe("Comments", () => {
       const res = await request
         .post(`/api/comment/${documentId}`)
         .set("Authorization", `Bearer ${ownerToken}`)
-        .send({ content: "Reply to a reply", parentId: replyId });
+        .send({
+          content: "Reply to a reply",
+          parentId: replyId,
+        });
 
       expect(res.status).toBe(400);
     });
@@ -136,7 +243,10 @@ describe("Comments", () => {
       const res = await request
         .post(`/api/comment/${documentId}`)
         .set("Authorization", `Bearer ${ownerToken}`)
-        .send({ content: "Reply", parentId: "nonexistentid" });
+        .send({
+          content: "Reply",
+          parentId: "nonexistentid",
+        });
 
       expect(res.status).toBe(404);
     });
@@ -150,6 +260,38 @@ describe("Comments", () => {
 
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body)).toBe(true);
+    });
+
+    it("should return replies ordered by createdAt ascending", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+
+      const secondReplyRes = await request
+        .post(`/api/comment/${documentId}`)
+        .set("Authorization", `Bearer ${collaboratorToken}`)
+        .send({
+          content: "Second reply",
+          parentId: commentId,
+        });
+
+      expect(secondReplyRes.status).toBe(201);
+
+      const res = await request
+        .get(`/api/comment/${documentId}`)
+        .set("Authorization", `Bearer ${ownerToken}`);
+
+      expect(res.status).toBe(200);
+
+      const parent = (
+        res.body as Array<{ id: string; replies: Array<{ id: string }> }>
+      ).find((c) => c.id === commentId);
+
+      expect(parent).toBeDefined();
+      expect(parent!.replies.map((r) => r.id)).toEqual([
+        replyId,
+        secondReplyRes.body.id,
+      ]);
+
+      await prisma.comment.delete({ where: { id: secondReplyRes.body.id } });
     });
 
     it("should allow collaborator to get comments", async () => {
@@ -170,6 +312,7 @@ describe("Comments", () => {
 
     it("should reject unauthenticated get", async () => {
       const res = await request.get(`/api/comment/${documentId}`);
+
       expect(res.status).toBe(401);
     });
   });
@@ -215,6 +358,7 @@ describe("Comments", () => {
   describe("PUT /api/comment/:id/resolve", () => {
     it("should reject unauthenticated resolve", async () => {
       const res = await request.put(`/api/comment/${commentId}/resolve`);
+
       expect(res.status).toBe(401);
     });
 
@@ -256,6 +400,7 @@ describe("Comments", () => {
   describe("DELETE /api/comment/:id", () => {
     it("should reject unauthenticated delete", async () => {
       const res = await request.delete(`/api/comment/${commentId}`);
+
       expect(res.status).toBe(401);
     });
 
@@ -316,19 +461,50 @@ describe("Comments", () => {
         .set("Authorization", `Bearer ${ownerToken}`)
         .send({ title: "Public Comment Doc" });
 
+      expect(res.status).toBe(201);
+
       publicDocId = res.body.id;
 
-      await request
-        .put(`/api/document/${publicDocId}/visibility`)
-        .set("Authorization", `Bearer ${ownerToken}`)
-        .send({ isPublic: true });
+      const versionsBeforeVisibilityUpdate = await prisma.documentVersion.count(
+        {
+          where: { documentId: publicDocId },
+        },
+      );
+
+      const collaborationErrorSpy = vi.spyOn(logger, "error");
+
+      try {
+        const visibilityRes = await request
+          .put(`/api/document/${publicDocId}/visibility`)
+          .set("Authorization", `Bearer ${ownerToken}`)
+          .send({ isPublic: true });
+
+        expect(visibilityRes.status).toBe(200);
+
+        await waitForPermissionsVersion(publicDocId, 1);
+
+        const versionsAfterVisibilityUpdate =
+          await prisma.documentVersion.count({
+            where: { documentId: publicDocId },
+          });
+
+        expect(versionsAfterVisibilityUpdate).toBe(
+          versionsBeforeVisibilityUpdate,
+        );
+
+        expect(collaborationErrorSpy).not.toHaveBeenCalled();
+      } finally {
+        collaborationErrorSpy.mockRestore();
+      }
     });
 
     it("should allow outsider to comment on a public document", async () => {
       const res = await request
         .post(`/api/comment/${publicDocId}`)
         .set("Authorization", `Bearer ${outsiderToken}`)
-        .send({ content: "Outsider comment on public doc" });
+        .send({
+          content: "Outsider comment on public doc",
+        });
 
       expect(res.status).toBe(201);
     });

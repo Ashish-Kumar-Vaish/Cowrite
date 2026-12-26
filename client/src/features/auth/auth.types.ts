@@ -8,6 +8,7 @@ export interface AuthState {
   register: (credentials: RegisterCredentials) => Promise<void>;
   login: (credentials: LoginCredentials) => Promise<void>;
   logout: () => Promise<void>;
+  clearSession: () => void;
 }
 
 export interface LoginCredentials {

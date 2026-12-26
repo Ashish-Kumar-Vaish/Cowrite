@@ -1,29 +1,52 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { commentService } from "../comment.service";
 import type { Comment } from "../comment.types";
 import { getErrorMessage } from "../../../utils/getErrorMessage";
 
-export function useComments(documentId: string) {
+export function useComments(documentId: string, enabled = true) {
   const [comments, setComments] = useState<Comment[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isInitialLoad = useRef(true);
+  const latestRequestId = useRef(0);
 
   const fetchComments = useCallback(async () => {
-    setLoading(true);
+    if (!documentId || !enabled) {
+      setComments([]);
+      setLoading(false);
+      isInitialLoad.current = true;
+
+      return;
+    }
+
+    const requestId = ++latestRequestId.current;
+
+    if (isInitialLoad.current) {
+      setLoading(true);
+    }
+
     setError(null);
 
     try {
       const data = await commentService.getComments(documentId);
 
-      setComments(data);
+      if (requestId === latestRequestId.current) {
+        setComments(data);
+      }
     } catch (err) {
-      setError(getErrorMessage(err, "Failed to fetch comments"));
+      if (requestId === latestRequestId.current) {
+        setError(getErrorMessage(err, "Failed to fetch comments"));
+      }
     } finally {
-      setLoading(false);
+      if (requestId === latestRequestId.current) {
+        setLoading(false);
+        isInitialLoad.current = false;
+      }
     }
-  }, [documentId]);
+  }, [documentId, enabled]);
 
   useEffect(() => {
+    isInitialLoad.current = true;
     fetchComments();
   }, [fetchComments]);
 

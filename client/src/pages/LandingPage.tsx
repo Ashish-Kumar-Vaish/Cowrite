@@ -1,12 +1,6 @@
+import { Fragment } from "react";
 import { Link } from "react-router-dom";
-import {
-  ArrowRight,
-  ChevronDown,
-  Sparkle,
-  CheckCheck,
-  Star,
-  X,
-} from "lucide-react";
+import { ArrowRight, Sparkle, CheckCheck, Star, X } from "lucide-react";
 import { Marquee } from "../components/Marquee";
 import { CountUp } from "../components/CountUp";
 import { STATS } from "../content/landing/stats";
@@ -22,8 +16,8 @@ export function LandingPage() {
     <div className="bg-white min-h-screen overflow-x-hidden">
       {/* HERO */}
       <section
-        className="min-h-[calc(100vh-64px)] bg-amber-50 relative flex 
-        flex-col justify-center overflow-hidden px-6 py-20"
+        className="bg-amber-50 relative flex flex-col justify-center 
+        overflow-hidden px-6 py-10 md:py-20"
       >
         <div
           className="sticker absolute top-10 right-8 md:top-16 md:right-24 bg-yellow-300 
@@ -75,7 +69,7 @@ export function LandingPage() {
         </div>
 
         <div
-          className="absolute right-10 bottom-28 md:right-36 hidden md:block 
+          className="absolute right-10 bottom-28 md:right-32 hidden md:block 
           animate-[floatB_5.5s_ease-in-out_infinite]"
         >
           <div
@@ -95,20 +89,13 @@ export function LandingPage() {
             border-black px-4 py-1.5 text-xs font-black uppercase tracking-widest mb-8"
           >
             {PILLS.map(({ icon: Icon, label }, i) => (
-              <>
-                {i > 0 && (
-                  <Star
-                    key={`sep-${i}`}
-                    size={8}
-                    fill="black"
-                    className="opacity-35"
-                  />
-                )}
+              <Fragment key={label}>
+                {i > 0 && <Star size={8} fill="black" className="opacity-35" />}
 
-                <span key={label} className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5">
                   <Icon size={11} strokeWidth={3} /> {label}
                 </span>
-              </>
+              </Fragment>
             ))}
           </div>
 
@@ -140,17 +127,6 @@ export function LandingPage() {
               See how it works
             </Link>
           </div>
-        </div>
-
-        <div
-          className="absolute bottom-8 left-1/2 -translate-x-1/2 flex flex-col 
-          items-center gap-1 opacity-70"
-        >
-          <span className="text-xs font-black uppercase tracking-widest">
-            Scroll
-          </span>
-
-          <ChevronDown size={16} className="animate-bounce" />
         </div>
       </section>
 

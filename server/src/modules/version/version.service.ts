@@ -5,9 +5,23 @@ import {
 } from "../../access/documentAccess.js";
 import { prisma } from "../../config/db.js";
 import { logger } from "../../config/logger.js";
-import { ForbiddenError, NotFoundError } from "../../error.js";
+import { ForbiddenError, NotFoundError, ValidationError } from "../../error.js";
 import { collaborationServer } from "../../websocket/collaboration.js";
 import * as Y from "yjs";
+
+function replaceFragmentContent(targetDoc: Y.Doc, sourceDoc: Y.Doc) {
+  const targetFragment = targetDoc.getXmlFragment("default");
+  const sourceFragment = sourceDoc.getXmlFragment("default");
+
+  targetFragment.delete(0, targetFragment.length);
+  targetFragment.insert(
+    0,
+    sourceFragment.toArray().map((el) => el.clone()) as (
+      | Y.XmlElement
+      | Y.XmlText
+    )[],
+  );
+}
 
 export const versionService = {
   async getVersions(documentId: string, userId: string) {
@@ -53,62 +67,110 @@ export const versionService = {
 
     await assertEditAccess(documentId, version.document, userId);
 
-    const dateStr = new Date(version.createdAt).toLocaleDateString(undefined, {
+    const dateStr = new Date(version.createdAt).toLocaleString("en-US", {
       month: "short",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: "UTC",
+      timeZoneName: "short",
     });
+
+    const incomingYdoc = new Y.Doc();
+
+    try {
+      if (version.content) {
+        Y.applyUpdate(incomingYdoc, Buffer.from(version.content, "base64"));
+      }
+    } catch (err) {
+      incomingYdoc.destroy();
+      logger.error({ err, documentId, versionId }, "Corrupt version content");
+      throw new ValidationError("Selected version content is corrupted");
+    }
+
+    // Current DB title stays untouched; only the document body is restored.
+    const currentTitle = version.document.title;
+    let restoredContent = "";
+
+    try {
+      const canUseDirectConnection =
+        Boolean(collaborationServer.hocuspocus) &&
+        collaborationServer.hocuspocus.documents.has(documentId);
+
+      if (canUseDirectConnection) {
+        let connection;
+
+        try {
+          connection =
+            await collaborationServer.hocuspocus.openDirectConnection(
+              documentId,
+            );
+
+          await connection.transact((liveDoc) => {
+            const meta = liveDoc.getMap<string | number>("meta");
+
+            replaceFragmentContent(liveDoc, incomingYdoc);
+            // Keep existing permissionsVersion / commentsVersion untouched
+            meta.set("title", currentTitle);
+
+            restoredContent = Buffer.from(
+              Y.encodeStateAsUpdate(liveDoc),
+            ).toString("base64");
+          });
+        } finally {
+          if (connection) {
+            await connection.disconnect().catch((disconnectErr) => {
+              logger.error(
+                { err: disconnectErr, documentId, versionId },
+                "Failed to disconnect direct Hocuspocus connection after restore",
+              );
+            });
+          }
+        }
+      } else {
+        const baseYdoc = new Y.Doc();
+
+        try {
+          if (version.document.content) {
+            Y.applyUpdate(
+              baseYdoc,
+              Buffer.from(version.document.content, "base64"),
+            );
+          }
+
+          const meta = baseYdoc.getMap<string | number>("meta");
+
+          replaceFragmentContent(baseYdoc, incomingYdoc);
+          meta.set("title", currentTitle);
+
+          restoredContent = Buffer.from(
+            Y.encodeStateAsUpdate(baseYdoc),
+          ).toString("base64");
+        } finally {
+          baseYdoc.destroy();
+        }
+      }
+    } finally {
+      incomingYdoc.destroy();
+    }
 
     const [restoredDocument] = await prisma.$transaction([
       prisma.document.update({
         where: { id: documentId },
         data: {
-          content: version.content,
-          title: version.title,
+          content: restoredContent,
         },
       }),
       prisma.documentVersion.create({
         data: {
           documentId,
           authorId: userId,
-          title: version.title,
-          content: version.content,
+          title: currentTitle,
+          content: restoredContent,
           changeSummary: `Restored from version (${dateStr})`,
         },
       }),
     ]);
-
-    const liveDoc = collaborationServer.hocuspocus?.documents.get(documentId);
-
-    if (liveDoc) {
-      try {
-        const incomingYdoc = new Y.Doc();
-        const update = Buffer.from(version.content, "base64");
-        Y.applyUpdate(incomingYdoc, update);
-
-        const fragment = liveDoc.getXmlFragment("default");
-        const incomingFragment = incomingYdoc.getXmlFragment("default");
-
-        liveDoc.transact(() => {
-          fragment.delete(0, fragment.length);
-          fragment.insert(
-            0,
-            incomingFragment.toArray().map((el) => el.clone()) as (
-              | Y.XmlElement
-              | Y.XmlText
-            )[],
-          );
-        });
-
-        incomingYdoc.destroy();
-      } catch (syncError) {
-        logger.error(
-          { err: syncError, documentId, versionId },
-          "Failed to sync restored version into live ydoc",
-        );
-      }
-    }
 
     return restoredDocument;
   },

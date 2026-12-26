@@ -15,15 +15,20 @@ const schema = z.object({
   REDIS_PORT: z.coerce.number().default(6379),
   REDIS_PASSWORD: z.string().optional(),
   REDIS_URL: z.string().optional(),
+  REDIS_TLS: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === "true")),
 
   JWT_SECRET: z.string().min(32),
-  JWT_EXPIRES_IN: z.string().default("7d"),
+  ENCRYPTION_KEY: z.string().min(32).optional(),
+  ACCESS_TOKEN_EXPIRES_IN: z.string().default("15m"),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
+  ABSOLUTE_SESSION_TTL_DAYS: z.coerce.number().default(90),
 
   CLOUDINARY_CLOUD_NAME: z.string().min(1),
   CLOUDINARY_API_KEY: z.string().min(1),
   CLOUDINARY_API_SECRET: z.string().min(1),
-
-  GEMINI_API_KEY: z.string().min(1),
 });
 
 const parsed = schema.safeParse(process.env);

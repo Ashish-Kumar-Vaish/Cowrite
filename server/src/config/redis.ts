@@ -2,7 +2,40 @@ import { Redis } from "ioredis";
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 
-// Same options for both when redis url is provided and when it's not
+export interface RedisConnectionOptions {
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  tls?: Record<string, never>;
+}
+
+export function getRedisConnectionOptions(): RedisConnectionOptions {
+  if (env.REDIS_URL) {
+    const parsed = new URL(env.REDIS_URL);
+    const useTls = env.REDIS_TLS ?? parsed.protocol === "rediss:";
+
+    return {
+      host: parsed.hostname,
+      port: Number(parsed.port || (useTls ? 6380 : 6379)),
+      ...(parsed.username
+        ? { username: decodeURIComponent(parsed.username) }
+        : {}),
+      ...(parsed.password
+        ? { password: decodeURIComponent(parsed.password) }
+        : {}),
+      ...(useTls ? { tls: {} } : {}),
+    };
+  }
+
+  return {
+    host: env.REDIS_HOST,
+    port: env.REDIS_PORT,
+    ...(env.REDIS_PASSWORD ? { password: env.REDIS_PASSWORD } : {}),
+    ...(env.REDIS_TLS ? { tls: {} } : {}),
+  };
+}
+
 const sharedOptions = {
   lazyConnect: true,
   retryStrategy: (times: number) => Math.min(times * 500, 3000),
@@ -10,12 +43,12 @@ const sharedOptions = {
 };
 
 export const redis = env.REDIS_URL
-  ? new Redis(env.REDIS_URL, sharedOptions)
+  ? new Redis(env.REDIS_URL, {
+      ...(env.REDIS_TLS ? { tls: {} } : {}),
+      ...sharedOptions,
+    })
   : new Redis({
-      host: env.REDIS_HOST,
-      port: env.REDIS_PORT,
-      password: env.REDIS_PASSWORD,
-      tls: env.NODE_ENV === "production" ? {} : undefined,
+      ...getRedisConnectionOptions(),
       ...sharedOptions,
     });
 

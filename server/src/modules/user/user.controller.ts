@@ -7,6 +7,7 @@ import type {
   UpdatePasswordInput,
   UpdateGeminiApiKeyInput,
 } from "./user.schema.js";
+import { clearRefreshCookie } from "../../utils/auth.utils.js";
 
 export const userController = {
   async getPublicProfile(req: AuthRequest, res: Response, next: NextFunction) {
@@ -27,11 +28,7 @@ export const userController = {
 
   async searchByEmail(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const email = (req.query.email as string)?.toLowerCase();
-
-      if (!email) {
-        return res.status(400).json({ message: "Email is required" });
-      }
+      const { email } = req.validatedQuery as { email: string };
 
       const user = await userService.searchByEmail(email, req.userId!);
 
@@ -93,21 +90,8 @@ export const userController = {
 
   async deleteAccount(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const authHeader = req.headers.authorization;
-
-      if (!authHeader || !authHeader.startsWith("Bearer ")) {
-        return res
-          .status(401)
-          .json({ message: "Invalid authorization header" });
-      }
-
-      const token = authHeader.split(" ")[1];
-
-      if (!token) {
-        return res.status(401).json({ message: "Invalid token" });
-      }
-
-      await userService.deleteAccount(req.userId!, token);
+      await userService.deleteAccount(req.userId!, req.token!);
+      clearRefreshCookie(res);
 
       return res.status(200).json({ message: "Account deleted" });
     } catch (error) {

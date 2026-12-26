@@ -2,6 +2,7 @@ import { Prisma } from "../../../generated/prisma/client.js";
 import { assertOwnerAccess } from "../../access/documentAccess.js";
 import { prisma } from "../../config/db.js";
 import { ConflictError, NotFoundError } from "../../error.js";
+import { notifyPermissionsChanged } from "../../websocket/collaboration.js";
 import type { CreateSharedLinkInput } from "./sharedLink.schema.js";
 
 export const sharedLinkService = {
@@ -105,6 +106,8 @@ export const sharedLinkService = {
           where: { documentId_userId: { documentId: link.documentId, userId } },
           data: { role: link.role },
         });
+
+        await notifyPermissionsChanged(link.documentId);
       }
 
       return { documentId: link.document.id };
@@ -128,6 +131,8 @@ export const sharedLinkService = {
 
       throw err;
     }
+
+    await notifyPermissionsChanged(link.documentId);
 
     return { documentId: link.document.id };
   },

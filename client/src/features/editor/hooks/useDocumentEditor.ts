@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Collaboration from "@tiptap/extension-collaboration";
@@ -10,7 +11,7 @@ import { CommentMark } from "../extensions/CommentMark";
 import { PendingCommentHighlight } from "../extensions/PendingCommentHighlight";
 
 interface UseDocumentEditorOptions {
-  ydoc: Y.Doc;
+  ydoc: Y.Doc | null;
   provider: HocuspocusProvider | null;
   editable?: boolean;
   collaborative?: boolean;
@@ -32,7 +33,7 @@ export function useDocumentEditor({
         StarterKit.configure({
           undoRedo: collaborative ? false : undefined,
         }),
-        ...(collaborative
+        ...(collaborative && ydoc
           ? [
               Collaboration.configure({ document: ydoc }),
               ...(provider && showCursors
@@ -54,8 +55,15 @@ export function useDocumentEditor({
       editable,
       immediatelyRender: false,
     },
-    [provider, editable, collaborative],
+    [ydoc, provider, collaborative, showCursors],
   );
+
+  // Toggle editability in place instead of tearing down and recreating the editor
+  useEffect(() => {
+    if (editor && !editor.isDestroyed && editor.isEditable !== editable) {
+      editor.setEditable(editable);
+    }
+  }, [editor, editable]);
 
   return editor;
 }

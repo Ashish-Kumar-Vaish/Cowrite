@@ -46,6 +46,25 @@ model User {
   sharedLinks    SharedLink[]
   accessRequests AccessRequest[]
   documentViews  DocumentView[]
+  refreshTokens  RefreshToken[]
+}
+
+model RefreshToken {
+  id              String    @id @default(cuid())
+  userId          String
+  tokenHash       String    @unique
+  familyId        String
+  familyCreatedAt DateTime
+  userAgent       String?
+  ipAddress       String?
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
 }
 
 model Document {

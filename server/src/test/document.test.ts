@@ -44,7 +44,6 @@ let outsiderId: string;
 let documentId: string;
 
 beforeAll(async () => {
-  // cleanup
   await prisma.user.deleteMany({
     where: {
       email: {
@@ -150,6 +149,63 @@ describe("Documents", () => {
 
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body.documents)).toBe(true);
+    });
+
+    it("should stop returning a private document after collaborator removal", async () => {
+      const privateDocRes = await request
+        .post("/api/document")
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ title: "Private Recent Access Doc" });
+
+      expect(privateDocRes.status).toBe(201);
+      const privateDocId: string = privateDocRes.body.id;
+
+      try {
+        const addRes = await request
+          .post(`/api/document/${privateDocId}/collaborator`)
+          .set("Authorization", `Bearer ${ownerToken}`)
+          .send({ userId: viewerId, role: "VIEWER" });
+
+        expect(addRes.status).toBe(201);
+
+        const viewRes = await request
+          .get(`/api/document/${privateDocId}`)
+          .set("Authorization", `Bearer ${viewerToken}`);
+
+        expect(viewRes.status).toBe(200);
+
+        const recentBefore = await request
+          .get("/api/document/recent")
+          .set("Authorization", `Bearer ${viewerToken}`);
+
+        expect(recentBefore.status).toBe(200);
+        expect(
+          recentBefore.body.documents.some(
+            (d: { id: string }) => d.id === privateDocId,
+          ),
+        ).toBe(true);
+
+        const removeRes = await request
+          .delete(`/api/document/${privateDocId}/collaborator/${viewerId}`)
+          .set("Authorization", `Bearer ${ownerToken}`);
+
+        expect(removeRes.status).toBe(200);
+
+        const recentAfter = await request
+          .get("/api/document/recent")
+          .set("Authorization", `Bearer ${viewerToken}`);
+
+        expect(recentAfter.status).toBe(200);
+        expect(
+          recentAfter.body.documents.some(
+            (d: { id: string }) => d.id === privateDocId,
+          ),
+        ).toBe(false);
+      } finally {
+        await request
+          .delete(`/api/document/${privateDocId}`)
+          .set("Authorization", `Bearer ${ownerToken}`);
+      }
     });
   });
 

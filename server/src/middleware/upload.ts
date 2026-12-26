@@ -1,5 +1,6 @@
 import multer from "multer";
 import { fileTypeFromBuffer } from "file-type";
+import { ValidationError } from "../error.js";
 import type { Request, Response, NextFunction } from "express";
 
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -14,7 +15,7 @@ const avatarUpload = multer({
     if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error("Only jpg, png, webp allowed"));
+      cb(new ValidationError("Only jpg, png, webp allowed"));
     }
   },
 });

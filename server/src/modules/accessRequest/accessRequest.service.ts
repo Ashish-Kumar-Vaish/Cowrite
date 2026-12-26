@@ -1,9 +1,8 @@
 import { Prisma } from "../../../generated/prisma/client.js";
 import { assertOwnerAccess } from "../../access/documentAccess.js";
 import { prisma } from "../../config/db.js";
-import { logger } from "../../config/logger.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "../../error.js";
-import { collaborationServer } from "../../websocket/collaboration.js";
+import { notifyPermissionsChanged } from "../../websocket/collaboration.js";
 
 export const accessRequestService = {
   async requestAccess(
@@ -163,28 +162,7 @@ export const accessRequestService = {
       throw err;
     }
 
-    try {
-      if (collaborationServer.hocuspocus) {
-        const liveDoc = collaborationServer.hocuspocus.documents.get(
-          request.documentId,
-        );
-
-        if (liveDoc) {
-          liveDoc.broadcastStateless(
-            JSON.stringify({
-              type: "ACCESS_UPDATED",
-              userId: request.userId,
-              role: role,
-            }),
-          );
-        }
-      }
-    } catch (broadcastError) {
-      logger.error(
-        { err: broadcastError, documentId: request.documentId },
-        "Failed to broadcast ACCESS_UPDATED",
-      );
-    }
+    await notifyPermissionsChanged(request.documentId);
 
     return { success: true };
   },

@@ -4,7 +4,7 @@ import { userService } from "../user.service";
 import { getErrorMessage } from "../../../utils/getErrorMessage";
 
 export function useProfileActions() {
-  const { updateUser, logout } = useAuth();
+  const { updateUser, logout, clearSession } = useAuth();
   const toast = useToast();
 
   const saveName = async (val: string) => {
@@ -72,7 +72,7 @@ export function useProfileActions() {
   const deleteAccount = async () => {
     try {
       await userService.deleteAccount();
-      await logout();
+      clearSession();
 
       toast("Account deleted successfully", "success");
     } catch (err) {

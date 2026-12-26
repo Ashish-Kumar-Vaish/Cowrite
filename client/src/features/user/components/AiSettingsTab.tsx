@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useAuth } from "../../auth";
-import { Input } from "../../../components/ui/Input";
 import { Wand2, Trash2 } from "lucide-react";
 import { Section } from "../../../components/ui/Section";
 import { getErrorMessage } from "../../../utils/getErrorMessage";
@@ -8,6 +7,7 @@ import { useToast } from "../../../hooks/useToast";
 import { userService } from "../user.service";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmModal } from "../../../components/ui/ConfirmModal";
+import { PasswordInput } from "../../../components/ui/PasswordInput";
 
 export function AiSettingsTab() {
   const { user, updateUser } = useAuth();
@@ -58,8 +58,8 @@ export function AiSettingsTab() {
     <>
       <Section title="Gemini API Key">
         <p className="text-sm font-medium">
-          Add your own Gemini API key to use AI features with your personal
-          quota. Get one free at{" "}
+          AI features run on your own Gemini API key and quota. Cowrite doesn't
+          provide one. Get a free key at{" "}
           <a
             href="https://aistudio.google.com/"
             target="_blank"
@@ -68,6 +68,7 @@ export function AiSettingsTab() {
           >
             aistudio.google.com
           </a>
+          .
         </p>
 
         {hasKey ? (
@@ -93,12 +94,17 @@ export function AiSettingsTab() {
           </div>
         ) : (
           <div className="flex gap-3">
-            <Input
+            <PasswordInput
               placeholder="Enter your API key..."
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              onClear={() => setApiKey("")}
-              type="text"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !loading) {
+                  handleSave();
+                }
+              }}
+              disabled={loading}
+              autoComplete="off"
             />
 
             <Button
@@ -113,18 +119,18 @@ export function AiSettingsTab() {
         )}
       </Section>
 
-      <Section title="Usage">
+      <Section title="Status">
         <p className="text-sm font-medium">
           {hasKey
-            ? "Using your personal Gemini API key: your own quota applies."
-            : "Using the app's shared Gemini API key: subject to rate limits."}
+            ? "AI features are using your Gemini API key. Usage counts against your own Google quota."
+            : "No API key set. AI features are disabled until you add one."}
         </p>
       </Section>
 
       {showRemoveConfirm && (
         <ConfirmModal
           title="Remove API Key?"
-          message="You can add a new key anytime. AI features will fall back to the shared app quota."
+          message="AI features will stop working until you add a new key."
           confirmLabel="Remove"
           variant="warning"
           loading={loading}

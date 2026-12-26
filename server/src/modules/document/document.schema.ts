@@ -11,11 +11,11 @@ export const getAllDocumentsQuerySchema = paginationQuerySchema.extend({
 });
 
 export const createDocumentSchema = z.object({
-  title: z.string().min(1).max(100).optional(),
+  title: z.string().trim().min(1).max(100).optional(),
 });
 
 export const UpdateDocumentTitleSchema = z.object({
-  title: z.string().min(1).max(100).optional(),
+  title: z.string().trim().min(1).max(100).optional(),
 });
 
 export const updateVisibilitySchema = z.object({

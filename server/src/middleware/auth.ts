@@ -3,9 +3,11 @@ import { verifyToken } from "../config/jwt.js";
 import { UnauthorizedError } from "../error.js";
 import { redis } from "../config/redis.js";
 import { logger } from "../config/logger.js";
+import jwt from "jsonwebtoken";
 
 export interface AuthRequest extends Request {
   userId?: string;
+  token?: string;
 }
 
 export async function authenticate(
@@ -46,6 +48,8 @@ export async function authenticate(
 
     const payload = verifyToken(token);
     req.userId = payload.id;
+    req.token = token;
+
     next();
   } catch (error) {
     next(new UnauthorizedError("Invalid or expired token"));
@@ -57,13 +61,13 @@ export async function optionalAuthenticate(
   res: Response,
   next: NextFunction,
 ) {
+  const token = req.headers.authorization?.split(" ")[1];
+
+  if (!token) {
+    return next();
+  }
+
   try {
-    const token = req.headers.authorization?.split(" ")[1];
-
-    if (!token) {
-      return next();
-    }
-
     let isBlacklisted = null;
 
     try {
@@ -77,18 +81,24 @@ export async function optionalAuthenticate(
       );
     }
 
-    // If blacklisted continue without the userId
-    if (!isBlacklisted) {
-      const payload = verifyToken(token);
-      req.userId = payload.id;
+    if (isBlacklisted) {
+      throw new Error("Token has been invalidated");
     }
+
+    const payload = verifyToken(token);
+    req.userId = payload.id;
+
+    next();
   } catch (error) {
-    // Silently fail and continue without userId
     logger.debug(
       { err: error },
-      "optionalAuthenticate: token verification failed, continuing as anonymous",
+      "optionalAuthenticate: token verification failed",
     );
-  }
 
-  next();
+    if (error instanceof jwt.TokenExpiredError) {
+      return next(new UnauthorizedError("Invalid or expired token"));
+    }
+
+    next();
+  }
 }

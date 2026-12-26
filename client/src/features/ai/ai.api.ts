@@ -28,8 +28,8 @@ export const improveWriting = async (
     );
 
     if (!response.ok) {
-      const data = await response.json();
-      onError(getErrorMessage(data.error, "Failed to improve writing"));
+      const data = await response.json().catch(() => null);
+      onError(getErrorMessage(data?.message, "Failed to improve writing"));
 
       return;
     }

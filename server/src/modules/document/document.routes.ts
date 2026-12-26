@@ -59,7 +59,6 @@ router.delete(
   authenticate,
   documentController.removeCollaborator,
 );
-router.post("/export", authenticate, documentController.exportDocument);
 router.get(
   "/:id/export",
   optionalAuthenticate,

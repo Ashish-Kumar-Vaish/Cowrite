@@ -8,6 +8,7 @@ import type {
 } from "./auth.types";
 import { storage } from "../../lib/storage";
 import { logger } from "../../lib/logger";
+import { refreshAccessToken } from "../../lib/authSession";
 
 export const AuthContext = createContext<AuthState | undefined>(undefined);
 
@@ -16,10 +17,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const fetchUser = useCallback(async () => {
-    const token = storage.getToken();
+    let token = storage.getToken();
 
     if (!token) {
+      token = await refreshAccessToken();
+    }
+
+    if (!token) {
+      setUser(null);
       setLoading(false);
+
       return;
     }
 
@@ -69,6 +76,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const clearSession = useCallback(() => {
+    storage.removeToken();
+    setUser(null);
+    setLoading(false);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -79,6 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         register,
         login,
         logout,
+        clearSession,
       }}
     >
       {children}

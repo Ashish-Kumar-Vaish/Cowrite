@@ -1,9 +1,50 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import * as Y from "yjs";
 import supertest from "supertest";
 import app from "../app.js";
 import { prisma } from "../config/db.js";
 
 const request = supertest(app);
+
+async function waitForPermissionsVersion(
+  targetDocumentId: string,
+  expectedVersion: number,
+  timeoutMs = 8000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const document = await prisma.document.findUnique({
+      where: { id: targetDocumentId },
+      select: { content: true },
+    });
+
+    if (document?.content) {
+      const ydoc = new Y.Doc();
+
+      try {
+        Y.applyUpdate(ydoc, Buffer.from(document.content, "base64"));
+
+        if (
+          ydoc.getMap<string | number>("meta").get("permissionsVersion") ===
+          expectedVersion
+        ) {
+          return;
+        }
+      } catch {
+        // Wait for the collaboration update to finish persisting.
+      } finally {
+        ydoc.destroy();
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error(
+    `Document ${targetDocumentId} did not persist permissionsVersion ${expectedVersion} within ${timeoutMs}ms`,
+  );
+}
 
 const owner = {
   name: "SL Owner",
@@ -199,13 +240,15 @@ describe("Shared Links", () => {
   });
 
   describe("POST /api/shared-link/join/:token", () => {
-    it("should allow joiner to join via shared link", async () => {
+    it("should allow joiner to join via shared link and bump permissionsVersion", async () => {
       const res = await request
         .post(`/api/shared-link/join/${linkToken}`)
         .set("Authorization", `Bearer ${joinerToken}`);
 
       expect(res.status).toBe(200);
       expect(res.body.documentId).toBe(documentId);
+
+      await waitForPermissionsVersion(documentId, 1);
     });
 
     it("should allow joining again (idempotent)", async () => {
@@ -233,12 +276,14 @@ describe("Shared Links", () => {
       expect(res.status).toBe(200);
     });
 
-    it("should upgrade joiner's role when joining via a higher-access link", async () => {
+    it("should upgrade joiner's role when joining via a higher-access link and bump permissionsVersion", async () => {
       const joinRes = await request
         .post(`/api/shared-link/join/${editorLinkToken}`)
         .set("Authorization", `Bearer ${joinerToken}`);
 
       expect(joinRes.status).toBe(200);
+
+      await waitForPermissionsVersion(documentId, 2);
 
       const editRes = await request
         .put(`/api/document/${documentId}`)

@@ -1,9 +1,50 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import * as Y from "yjs";
 import supertest from "supertest";
 import app from "../app.js";
 import { prisma } from "../config/db.js";
 
 const request = supertest(app);
+
+async function waitForPermissionsVersion(
+  targetDocumentId: string,
+  expectedVersion: number,
+  timeoutMs = 8000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const document = await prisma.document.findUnique({
+      where: { id: targetDocumentId },
+      select: { content: true },
+    });
+
+    if (document?.content) {
+      const ydoc = new Y.Doc();
+
+      try {
+        Y.applyUpdate(ydoc, Buffer.from(document.content, "base64"));
+
+        if (
+          ydoc.getMap<string | number>("meta").get("permissionsVersion") ===
+          expectedVersion
+        ) {
+          return;
+        }
+      } catch {
+        // Wait for the collaboration update to finish persisting.
+      } finally {
+        ydoc.destroy();
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error(
+    `Document ${targetDocumentId} did not persist permissionsVersion ${expectedVersion} within ${timeoutMs}ms`,
+  );
+}
 
 const owner = {
   name: "AR Owner",
@@ -29,7 +70,6 @@ const outsider = {
 let ownerToken: string;
 let requesterToken: string;
 let outsiderToken: string;
-let requesterId: string;
 let documentId: string;
 let requestId: string;
 
@@ -49,7 +89,6 @@ beforeAll(async () => {
   ownerToken = ownerRes.body.token;
   requesterToken = requesterRes.body.token;
   outsiderToken = outsiderRes.body.token;
-  requesterId = requesterRes.body.user.id;
 
   const docRes = await request
     .post("/api/document")
@@ -271,13 +310,14 @@ describe("Access Requests", () => {
       expect(res.status).toBe(403);
     });
 
-    it("should allow owner to approve request", async () => {
+    it("should allow owner to approve request and bump permissionsVersion", async () => {
       const res = await request
         .put(`/api/access-request/${requestId}/approve`)
         .set("Authorization", `Bearer ${ownerToken}`)
         .send({ role: "EDITOR" });
 
       expect(res.status).toBe(200);
+      await waitForPermissionsVersion(documentId, 1);
     });
 
     it("should reject approving already approved request", async () => {

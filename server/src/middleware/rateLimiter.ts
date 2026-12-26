@@ -39,18 +39,51 @@ const userOrIpKeyGenerator = (req: AuthRequest): string => {
   return ipKeyGenerator(ip);
 };
 
-export const authLimiter = withRedisGuard(
-  rateLimit({
-    windowMs: env.NODE_ENV === "production" ? 10 * 60 * 1000 : 5 * 60 * 1000,
-    max: env.NODE_ENV === "production" ? 10 : 50,
-    store: makeStore("rl:auth:"),
-    passOnStoreError: true,
-    handler: (req, res, next) => {
-      next(new RateLimitError("Too many attempts, please try again later"));
-    },
-    standardHeaders: true,
-    legacyHeaders: false,
-  }),
+const authWindowMs =
+  env.NODE_ENV === "production" ? 10 * 60 * 1000 : 5 * 60 * 1000;
+
+const authLimit = (production: number, development: number) =>
+  env.NODE_ENV === "production" ? production : development;
+
+const createAuthLimiter = (
+  prefix: string,
+  productionMax: number,
+  developmentMax: number,
+  message: string,
+) =>
+  withRedisGuard(
+    rateLimit({
+      windowMs: authWindowMs,
+      max: authLimit(productionMax, developmentMax),
+      store: makeStore(prefix),
+      passOnStoreError: true,
+      handler: (_req, _res, next) => {
+        next(new RateLimitError(message));
+      },
+      standardHeaders: true,
+      legacyHeaders: false,
+    }),
+  );
+
+export const registerLimiter = createAuthLimiter(
+  "rl:auth:register:",
+  5,
+  50,
+  "Too many registration attempts, please try again later",
+);
+
+export const loginLimiter = createAuthLimiter(
+  "rl:auth:login:",
+  10,
+  50,
+  "Too many login attempts, please try again later",
+);
+
+export const refreshLimiter = createAuthLimiter(
+  "rl:auth:refresh:",
+  30,
+  50,
+  "Too many refresh attempts, please try again later",
 );
 
 export const aiLimiter = withRedisGuard(
@@ -60,7 +93,7 @@ export const aiLimiter = withRedisGuard(
     store: makeStore("rl:ai:"),
     keyGenerator: userOrIpKeyGenerator,
     passOnStoreError: true,
-    handler: (req, res, next) => {
+    handler: (_req, _res, next) => {
       next(new RateLimitError("Too many AI requests, slow down"));
     },
     standardHeaders: true,
@@ -75,7 +108,7 @@ export const searchLimiter = withRedisGuard(
     store: makeStore("rl:search:"),
     keyGenerator: userOrIpKeyGenerator,
     passOnStoreError: true,
-    handler: (req, res, next) => {
+    handler: (_req, _res, next) => {
       next(new RateLimitError("Too many search requests, slow down"));
     },
     standardHeaders: true,
@@ -90,7 +123,7 @@ export const exportLimiter = withRedisGuard(
     store: makeStore("rl:export:"),
     keyGenerator: userOrIpKeyGenerator,
     passOnStoreError: true,
-    handler: (req, res, next) => {
+    handler: (_req, _res, next) => {
       next(new RateLimitError("Too many export requests, slow down"));
     },
     standardHeaders: true,

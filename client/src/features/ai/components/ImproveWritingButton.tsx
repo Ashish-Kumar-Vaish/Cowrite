@@ -7,6 +7,8 @@ import { useToast } from "../../../hooks/useToast";
 import { getErrorMessage } from "../../../utils/getErrorMessage";
 import { cn } from "../../../utils/cn";
 import type { Transaction } from "@tiptap/pm/state";
+import { useAuth } from "../../auth";
+import { GeminiKeyModal } from "./GeminiKeyModal";
 
 const GeminiIcon = ({ size = 15 }: { size?: number | string }) => (
   <svg
@@ -25,8 +27,12 @@ const GeminiIcon = ({ size = 15 }: { size?: number | string }) => (
 );
 
 export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
-  const [loading, setLoading] = useState(false);
+  const { user } = useAuth();
   const toast = useToast();
+
+  const [loading, setLoading] = useState(false);
+  const [showKeyModal, setShowKeyModal] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -47,6 +53,7 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
       return;
     }
 
+    const wasEditable = editor.isEditable;
     setLoading(true);
     // Setting the editor to read-only to prevent user from making changes
     // while AI service is processing, to avoid conflicts
@@ -64,9 +71,11 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
         return;
       }
 
-      pos.from = transaction.mapping.map(pos.from);
-      pos.to = transaction.mapping.map(pos.to);
-      pos.insertPos = transaction.mapping.map(pos.insertPos);
+      pos.from = transaction.mapping.map(pos.from, -1);
+      pos.to = transaction.mapping.map(pos.to, 1);
+      // assoc=1 advances insertPos past text inserted right at insertPos
+      // without double-counting chunk.length manually.
+      pos.insertPos = transaction.mapping.map(pos.insertPos, 1);
     };
 
     editor.on("transaction", handleTransaction);
@@ -77,8 +86,9 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
     const cleanup = () => {
       editor.off("transaction", handleTransaction);
 
+      // Restore the prior editability instead of blindly forcing true
       if (!editor.isDestroyed) {
-        editor.setEditable(true);
+        editor.setEditable(wasEditable);
       }
 
       abortRef.current = null;
@@ -103,7 +113,6 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
           }
 
           editor.chain().insertContentAt(pos.insertPos, chunk).run();
-          pos.insertPos += chunk.length;
         },
         () => {
           if (!controller.signal.aborted) {
@@ -143,27 +152,53 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
     }
   };
 
+  const handleClick = () => {
+    if (!user) {
+      toast("Sign in to use AI features", "error");
+      return;
+    }
+
+    if (!user.geminiKeyHint) {
+      setShowKeyModal(true);
+      return;
+    }
+
+    handleImprove();
+  };
+
   return (
-    <Button
-      className={cn(
-        "btn-violet",
-        loading || editor?.state.selection.empty ? "cursor-not-allowed" : "",
+    <>
+      <Button
+        className={cn(
+          "btn-violet",
+          loading || editor?.state.selection.empty ? "cursor-not-allowed" : "",
+        )}
+        onClick={handleClick}
+        disabled={loading || editor?.state.selection.empty}
+        title="Improve selected text with AI"
+      >
+        {loading ? (
+          <>
+            <Loader2 size={15} className="animate-spin" />
+            Improving...
+          </>
+        ) : (
+          <>
+            <GeminiIcon size={15} />
+            Improve
+          </>
+        )}
+      </Button>
+
+      {showKeyModal && (
+        <GeminiKeyModal
+          onClose={() => setShowKeyModal(false)}
+          onSaved={() => {
+            setShowKeyModal(false);
+            handleImprove();
+          }}
+        />
       )}
-      onClick={handleImprove}
-      disabled={loading || editor?.state.selection.empty}
-      title="Improve selected text with AI"
-    >
-      {loading ? (
-        <>
-          <Loader2 size={15} className="animate-spin" />
-          Improving...
-        </>
-      ) : (
-        <>
-          <GeminiIcon size={15} />
-          Improve
-        </>
-      )}
-    </Button>
+    </>
   );
 }

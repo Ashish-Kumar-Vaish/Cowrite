@@ -1,7 +1,6 @@
 import bcrypt from "bcrypt";
-import jwt from "jsonwebtoken";
 import { prisma } from "../../config/db.js";
-import { signToken } from "../../config/jwt.js";
+import { decodeTokenUnsafe, hashRefreshToken } from "../../config/jwt.js";
 import type { RegisterInput, LoginInput } from "./auth.schema.js";
 import {
   ConflictError,
@@ -10,9 +9,56 @@ import {
 } from "../../error.js";
 import { redis } from "../../config/redis.js";
 import { Prisma } from "../../../generated/prisma/client.js";
+import { logger } from "../../config/logger.js";
+import {
+  ABSOLUTE_SESSION_TTL_MS,
+  issueTokenPair,
+  revokeFamily,
+  type TokenRequestMeta,
+} from "../../utils/auth.utils.js";
+import { decryptJson, encryptJson } from "../../utils/crypto.js";
+
+interface GraceCacheEntry {
+  accessToken: string;
+  refreshToken: string;
+  userId: string;
+  familyId: string;
+}
+
+// Constant dummy hash used to equalize login timing when the user does not exist
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync("timing-equalization-dummy", 10);
+
+async function safeRedisGet(key: string): Promise<string | null> {
+  try {
+    if (redis.status !== "ready") {
+      return null;
+    }
+
+    return await redis.get(key);
+  } catch (err) {
+    logger.warn({ err, key }, "Redis GET failed; proceeding without cache");
+    return null;
+  }
+}
+
+async function safeRedisSetEx(
+  key: string,
+  value: string,
+  ttlSeconds: number,
+): Promise<void> {
+  try {
+    if (redis.status !== "ready") {
+      return;
+    }
+
+    await redis.set(key, value, "EX", ttlSeconds);
+  } catch (err) {
+    logger.warn({ err, key }, "Redis SET failed; proceeding without cache");
+  }
+}
 
 export const authService = {
-  async register(data: RegisterInput) {
+  async register(data: RegisterInput, meta: TokenRequestMeta = {}) {
     const existing = await prisma.user.findFirst({
       where: {
         OR: [{ email: data.email }, { username: data.username }],
@@ -53,12 +99,12 @@ export const authService = {
       throw err;
     }
 
-    const token = signToken({ id: user.id });
+    const { accessToken, refreshToken } = await issueTokenPair(user.id, meta);
 
-    return { user, token };
+    return { user, token: accessToken, refreshToken };
   },
 
-  async login(data: LoginInput) {
+  async login(data: LoginInput, meta: TokenRequestMeta = {}) {
     const user = await prisma.user.findFirst({
       where: {
         OR: [{ email: data.identifier }, { username: data.identifier }],
@@ -66,6 +112,7 @@ export const authService = {
     });
 
     if (!user) {
+      await bcrypt.compare(data.password, DUMMY_PASSWORD_HASH);
       throw new UnauthorizedError("Invalid credentials");
     }
 
@@ -75,12 +122,11 @@ export const authService = {
       throw new UnauthorizedError("Invalid credentials");
     }
 
-    const token = signToken({ id: user.id });
+    const { accessToken, refreshToken } = await issueTokenPair(user.id, meta);
 
-    // Remove password from response
     const { password, ...userWithoutPassword } = user;
 
-    return { user: userWithoutPassword, token };
+    return { user: userWithoutPassword, token: accessToken, refreshToken };
   },
 
   async getMe(userId: string) {
@@ -105,16 +151,193 @@ export const authService = {
     return user;
   },
 
-  async logout(token: string) {
-    const decoded = jwt.decode(token) as { exp?: number } | null;
+  async refresh(presentedToken: string, meta: TokenRequestMeta = {}) {
+    const tokenHash = hashRefreshToken(presentedToken);
+    const graceKey = `refresh_grace:${tokenHash}`;
+
+    const cachedRaw = await safeRedisGet(graceKey);
+
+    if (cachedRaw) {
+      const cached = decryptJson<GraceCacheEntry>(cachedRaw);
+
+      if (cached) {
+        const isFamilyRevoked = await safeRedisGet(
+          `refresh_revoked_family:${cached.familyId}`,
+        );
+
+        if (isFamilyRevoked) {
+          throw new UnauthorizedError("Session revoked, please log in again");
+        }
+
+        return {
+          accessToken: cached.accessToken,
+          refreshToken: cached.refreshToken,
+          userId: cached.userId,
+        };
+      }
+    }
+
+    const stored = await prisma.refreshToken.findUnique({
+      where: { tokenHash },
+    });
+
+    if (!stored) {
+      throw new UnauthorizedError("Invalid refresh token");
+    }
+
+    if (stored.revokedAt) {
+      await revokeFamily(stored.familyId);
+
+      throw new UnauthorizedError(
+        "Refresh token reuse detected, please log in again",
+      );
+    }
+
+    if (stored.expiresAt < new Date()) {
+      throw new UnauthorizedError("Refresh token expired");
+    }
+
+    const sessionAge = Date.now() - stored.familyCreatedAt.getTime();
+
+    if (sessionAge > ABSOLUTE_SESSION_TTL_MS) {
+      await revokeFamily(stored.familyId);
+
+      throw new UnauthorizedError("Session expired, please log in again");
+    }
+
+    // Atomically revoke only if still unrevoked to prevent concurrent double-minting.
+    const rotated = await prisma.$transaction(async (tx) => {
+      const updated = await tx.refreshToken.updateMany({
+        where: { id: stored.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+
+      if (updated.count === 0) {
+        return null;
+      }
+
+      return issueTokenPair(
+        stored.userId,
+        meta,
+        {
+          familyId: stored.familyId,
+          familyCreatedAt: stored.familyCreatedAt,
+        },
+        tx,
+      );
+    });
+
+    if (!rotated) {
+      // Another request just won the atomic DB update and may still be
+      // 1–5ms away from writing the encrypted grace entry to Redis.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const racedRaw = await safeRedisGet(graceKey);
+
+        if (racedRaw) {
+          const raced = decryptJson<GraceCacheEntry>(racedRaw);
+
+          if (raced) {
+            const isFamilyRevoked = await safeRedisGet(
+              `refresh_revoked_family:${raced.familyId}`,
+            );
+
+            if (isFamilyRevoked) {
+              throw new UnauthorizedError(
+                "Session revoked, please log in again",
+              );
+            }
+
+            return {
+              accessToken: raced.accessToken,
+              refreshToken: raced.refreshToken,
+              userId: raced.userId,
+            };
+          }
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
+      await revokeFamily(stored.familyId);
+
+      throw new UnauthorizedError(
+        "Refresh token reuse detected, please log in again",
+      );
+    }
+
+    const cachePayload: GraceCacheEntry = {
+      accessToken: rotated.accessToken,
+      refreshToken: rotated.refreshToken,
+      userId: stored.userId,
+      familyId: stored.familyId,
+    };
+
+    // Encrypted at rest in Redis for the 7s concurrent-tab grace window.
+    await safeRedisSetEx(graceKey, encryptJson(cachePayload), 7);
+
+    return {
+      accessToken: rotated.accessToken,
+      refreshToken: rotated.refreshToken,
+      userId: stored.userId,
+    };
+  },
+
+  async logout(accessToken: string, presentedRefreshToken?: string) {
+    const decoded = decodeTokenUnsafe(accessToken);
 
     if (decoded?.exp) {
       const ttl = decoded.exp - Math.floor(Date.now() / 1000);
 
       // Blacklist if the token has not expired yet
       if (ttl > 0) {
-        await redis.set(`blacklist:${token}`, "1", "EX", ttl);
+        await safeRedisSetEx(`blacklist:${accessToken}`, "1", ttl);
       }
     }
+
+    if (presentedRefreshToken) {
+      const tokenHash = hashRefreshToken(presentedRefreshToken);
+      const stored = await prisma.refreshToken.findUnique({
+        where: { tokenHash },
+      });
+
+      if (stored) {
+        await revokeFamily(stored.familyId);
+      }
+
+      try {
+        if (redis.status === "ready") {
+          await redis.del(`refresh_grace:${tokenHash}`);
+        }
+      } catch (err) {
+        logger.warn({ err }, "Failed to delete refresh grace cache on logout");
+      }
+    }
+  },
+
+  async logoutAll(userId: string) {
+    const activeFamilies = await prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null },
+      select: { familyId: true },
+      distinct: ["familyId"],
+    });
+
+    await prisma.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+
+    for (const { familyId } of activeFamilies) {
+      await safeRedisSetEx(`refresh_revoked_family:${familyId}`, "1", 15);
+    }
+  },
+
+  async cleanupExpiredRefreshTokens() {
+    const { count } = await prisma.refreshToken.deleteMany({
+      where: {
+        OR: [{ expiresAt: { lt: new Date() } }, { revokedAt: { not: null } }],
+      },
+    });
+
+    return count;
   },
 };

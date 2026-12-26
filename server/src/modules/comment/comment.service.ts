@@ -2,6 +2,7 @@ import { Prisma } from "../../../generated/prisma/client.js";
 import { assertReadAccess } from "../../access/documentAccess.js";
 import { prisma } from "../../config/db.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../../error.js";
+import { notifyCommentsChanged } from "../../websocket/collaboration.js";
 import type {
   CreateCommentInput,
   UpdateCommentInput,
@@ -31,6 +32,7 @@ export const commentService = {
               select: { id: true, name: true, username: true, avatar: true },
             },
           },
+          orderBy: { createdAt: "asc" },
         },
       },
       orderBy: { createdAt: "desc" },
@@ -68,7 +70,7 @@ export const commentService = {
       }
     }
 
-    return prisma.comment.create({
+    const comment = await prisma.comment.create({
       data: {
         content: data.content,
         documentId,
@@ -84,6 +86,10 @@ export const commentService = {
         },
       },
     });
+
+    await notifyCommentsChanged(documentId);
+
+    return comment;
   },
 
   async updateComment(
@@ -104,7 +110,7 @@ export const commentService = {
     }
 
     try {
-      return await prisma.comment.update({
+      const updated = await prisma.comment.update({
         where: { id: commentId },
         data: { content: data.content },
         include: {
@@ -113,6 +119,10 @@ export const commentService = {
           },
         },
       });
+
+      await notifyCommentsChanged(comment.documentId);
+
+      return updated;
     } catch (err) {
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
@@ -155,6 +165,8 @@ export const commentService = {
       throw err;
     }
 
+    await notifyCommentsChanged(comment.documentId);
+
     return { success: true };
   },
 
@@ -175,7 +187,7 @@ export const commentService = {
     }
 
     try {
-      return await prisma.comment.update({
+      const updated = await prisma.comment.update({
         where: { id: commentId },
         data: { resolved: !comment.resolved },
         include: {
@@ -184,6 +196,10 @@ export const commentService = {
           },
         },
       });
+
+      await notifyCommentsChanged(comment.documentId);
+
+      return updated;
     } catch (err) {
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&

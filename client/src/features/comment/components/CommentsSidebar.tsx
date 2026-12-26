@@ -22,7 +22,10 @@ import { cn } from "../../../utils/cn";
 import { getErrorMessage } from "../../../utils/getErrorMessage";
 import type { Comment } from "../comment.types";
 import { ExpandableText } from "../../../components/ui/ExpandableText";
-import { clearPendingCommentRange } from "../../editor/extensions/PendingCommentHighlight";
+import {
+  clearPendingCommentRange,
+  getPendingCommentRange,
+} from "../../editor/extensions/PendingCommentHighlight";
 
 interface CommentsSidebarProps {
   documentId: string;
@@ -35,6 +38,61 @@ interface CommentsSidebarProps {
   error: string | null;
   refetch: () => Promise<void>;
   onClose: () => void;
+}
+
+function getActiveSelectionRange(editor: Editor | null) {
+  if (!editor || editor.isDestroyed) {
+    return null;
+  }
+
+  const pending = getPendingCommentRange(editor);
+
+  if (pending && pending.from < pending.to) {
+    const maxPos = editor.state.doc.content.size;
+    const from = Math.max(0, Math.min(pending.from, maxPos));
+    const to = Math.max(0, Math.min(pending.to, maxPos));
+
+    if (from < to) {
+      return { from, to };
+    }
+  }
+
+  const { from, to } = editor.state.selection;
+  return from < to ? { from, to } : null;
+}
+
+function removeCommentMark(editor: Editor | null, commentId: string) {
+  if (!editor || editor.isDestroyed || !editor.isEditable) {
+    return;
+  }
+
+  const markType = editor.state.schema.marks.comment;
+
+  if (!markType) {
+    return;
+  }
+
+  const { tr, doc } = editor.state;
+  let modified = false;
+
+  doc.descendants((node, pos) => {
+    if (!node.isText) {
+      return;
+    }
+
+    const mark = node.marks.find(
+      (m) => m.type === markType && m.attrs.commentId === commentId,
+    );
+
+    if (mark) {
+      tr.removeMark(pos, pos + node.nodeSize, mark);
+      modified = true;
+    }
+  });
+
+  if (modified) {
+    editor.view.dispatch(tr);
+  }
 }
 
 export function CommentsSidebar({
@@ -53,11 +111,20 @@ export function CommentsSidebar({
   const [newComment, setNewComment] = useState("");
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [replyContent, setReplyContent] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingNew, setSubmittingNew] = useState(false);
+  const [submittingReplyId, setSubmittingReplyId] = useState<string | null>(
+    null,
+  );
   const [actionError, setActionError] = useState<string | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Set<string>>(
     new Set(),
   );
+
+  const activeRange = getActiveSelectionRange(editor);
+  const activeSelectedText =
+    activeRange && editor && !editor.isDestroyed
+      ? editor.state.doc.textBetween(activeRange.from, activeRange.to)
+      : "";
 
   const toggleReplies = (commentId: string) => {
     setExpandedReplies((prev) => {
@@ -74,78 +141,113 @@ export function CommentsSidebar({
   };
 
   const handleAddComment = async () => {
-    if (!newComment.trim() || !editor || editor.isDestroyed) {
+    const trimmed = newComment.trim();
+
+    if (!trimmed || !editor || editor.isDestroyed) {
       return;
     }
 
-    const { from, to } = editor.state.selection;
-    const selectedText = editor.state.doc.textBetween(from, to);
+    // Capture the range BEFORE the async HTTP call so focus changes can't wipe it
+    const capturedRange = getActiveSelectionRange(editor);
+    const selectedText = capturedRange
+      ? editor.state.doc.textBetween(capturedRange.from, capturedRange.to)
+      : "";
 
-    setSubmitting(true);
+    setSubmittingNew(true);
     setActionError(null);
 
     try {
       const data = {
-        content: newComment,
+        content: trimmed,
         parentId: null,
-        selectedText: selectedText || null,
-        fromPos: selectedText ? from : null,
-        toPos: selectedText ? to : null,
+        selectedText: selectedText ? selectedText.slice(0, 2000) : null,
+        fromPos: capturedRange ? capturedRange.from : null,
+        toPos: capturedRange ? capturedRange.to : null,
       };
 
       const comment = await commentService.createComment(documentId, data);
 
-      // Apply comment mark to selected text
-      if (selectedText) {
-        editor
-          .chain()
-          .focus()
-          .setMark("comment", { commentId: comment.id })
-          .run();
+      // Only editors/owners can persist marks into Y.Doc (viewers are read-only on WS)
+      if (selectedText && editor.isEditable && !editor.isDestroyed) {
+        const rangeToMark = getPendingCommentRange(editor) ?? capturedRange;
+
+        if (rangeToMark) {
+          const maxPos = editor.state.doc.content.size;
+          const from = Math.max(0, Math.min(rangeToMark.from, maxPos));
+          const to = Math.max(0, Math.min(rangeToMark.to, maxPos));
+
+          if (from < to) {
+            editor
+              .chain()
+              .setTextSelection({ from, to })
+              .setMark("comment", { commentId: comment.id })
+              .run();
+          }
+        }
       }
 
       clearPendingCommentRange(editor);
-      setComments((prev) => [{ ...comment, replies: [] }, ...prev]);
+      setComments((prev) =>
+        prev.some((c) => c.id === comment.id)
+          ? prev
+          : [{ ...comment, replies: [] }, ...prev],
+      );
       setNewComment("");
     } catch (err) {
       setActionError(getErrorMessage(err, "Failed to add comment"));
     } finally {
-      setSubmitting(false);
+      setSubmittingNew(false);
     }
   };
 
   const handleReplying = async (parentId: string) => {
-    if (!replyContent.trim()) {
+    const trimmed = replyContent.trim();
+
+    if (!trimmed) {
       return;
     }
 
-    setSubmitting(true);
+    setSubmittingReplyId(parentId);
     setActionError(null);
 
     try {
-      const data = {
-        content: replyContent,
+      const reply = await commentService.createComment(documentId, {
+        content: trimmed,
         parentId,
-      };
-
-      const reply = await commentService.createComment(documentId, data);
+      });
 
       setComments((prev) =>
         prev.map((c) =>
-          c.id === parentId ? { ...c, replies: [...c.replies, reply] } : c,
+          c.id === parentId
+            ? {
+                ...c,
+                replies: c.replies.some((r) => r.id === reply.id)
+                  ? c.replies
+                  : [...c.replies, reply],
+              }
+            : c,
         ),
       );
+
+      // Auto-expand the thread so the user sees the reply immediately
+      setExpandedReplies((prev) => {
+        const next = new Set(prev);
+        next.add(parentId);
+        return next;
+      });
 
       setReplyTo(null);
       setReplyContent("");
     } catch (err) {
       setActionError(getErrorMessage(err, "Failed to add reply"));
     } finally {
-      setSubmitting(false);
+      setSubmittingReplyId(null);
     }
   };
 
   const handleResolve = async (commentId: string) => {
+    setActionError(null);
+
     try {
       const updated = await commentService.resolveComment(commentId);
 
@@ -160,8 +262,11 @@ export function CommentsSidebar({
   };
 
   const handleDelete = async (commentId: string) => {
+    setActionError(null);
+
     try {
       await commentService.deleteComment(commentId);
+      removeCommentMark(editor, commentId);
 
       setComments((prev) =>
         prev
@@ -201,24 +306,19 @@ export function CommentsSidebar({
           </button>
         </div>
 
-        <div className="flex flex-col overflow-y-auto">
+        <div className="flex flex-1 min-h-0 flex-col overflow-y-auto">
           {canComment && (
             <div
               className="border-b-2 border-black px-4 py-4 bg-white
               flex flex-col gap-2"
             >
               <p className="text-xs font-black uppercase tracking-widest text-black/40">
-                {!editor || editor.state.selection.empty
-                  ? "Add Comment"
-                  : "Selected:"}
+                {activeSelectedText ? "Selected:" : "Add Comment"}
               </p>
 
-              {editor && !editor.state.selection.empty && (
+              {activeSelectedText && (
                 <ExpandableText
-                  text={editor?.state.doc.textBetween(
-                    editor.state.selection.from,
-                    editor.state.selection.to,
-                  )}
+                  text={activeSelectedText}
                   maxLength={150}
                   className="text-xs font-medium text-black/40 border-l-2 
                   border-yellow-400 pl-2 italic"
@@ -235,10 +335,10 @@ export function CommentsSidebar({
               <Button
                 className="btn-primary text-sm"
                 onClick={handleAddComment}
-                disabled={submitting || !newComment.trim()}
+                disabled={submittingNew || !newComment.trim()}
               >
                 <MessageSquare size={14} />
-                {submitting ? "Adding..." : "Add Comment"}
+                {submittingNew ? "Adding..." : "Add Comment"}
               </Button>
             </div>
           )}
@@ -374,10 +474,15 @@ export function CommentsSidebar({
                           <Button
                             className="btn-primary text-xs flex-1"
                             onClick={() => handleReplying(comment.id)}
-                            disabled={submitting || !replyContent.trim()}
+                            disabled={
+                              submittingReplyId === comment.id ||
+                              !replyContent.trim()
+                            }
                           >
                             <CornerDownRight size={12} />
-                            Reply
+                            {submittingReplyId === comment.id
+                              ? "Replying..."
+                              : "Reply"}
                           </Button>
 
                           <Button

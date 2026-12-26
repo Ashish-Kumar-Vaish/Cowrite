@@ -1,27 +1,48 @@
-import { useEffect, useRef } from "react";
-import { debounce } from "../lib/debounce";
+import { useEffect, useMemo, useRef } from "react";
 
-export function useDebouncedCallback<T extends (...args: any[]) => any>(
-  fn: T,
+export type DebouncedFunction<T extends unknown[]> = ((...args: T) => void) & {
+  cancel: () => void;
+};
+
+export function useDebouncedCallback<T extends unknown[]>(
+  fn: (...args: T) => void,
   delay: number,
-): T {
+): DebouncedFunction<T> {
   const fnRef = useRef(fn);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     // Keep the latest function without recreating the debounced callback
     fnRef.current = fn;
   }, [fn]);
 
-  const debouncedRef = useRef<T | null>(null);
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+    };
+  }, []);
 
-  if (!debouncedRef.current) {
-    // Create the debounced callback only once
-    // when fn changes fnRef.current is updated so the debounced callback uses latest fn
-    debouncedRef.current = debounce(
-      ((...args: Parameters<T>) => fnRef.current(...args)) as T,
-      delay,
-    );
-  }
+  return useMemo(() => {
+    const cancel = () => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+    };
 
-  return debouncedRef.current;
+    const debounced = ((...args: T) => {
+      cancel();
+      timeoutRef.current = setTimeout(() => {
+        timeoutRef.current = null;
+        fnRef.current(...args);
+      }, delay);
+    }) as DebouncedFunction<T>;
+
+    debounced.cancel = cancel;
+
+    return debounced;
+  }, [delay]);
 }

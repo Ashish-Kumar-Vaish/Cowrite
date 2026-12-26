@@ -1,13 +1,15 @@
+let accessToken: string | null = null;
+
 export const storage = {
   getToken(): string | null {
-    return localStorage.getItem("token");
+    return accessToken;
   },
 
-  setToken(token: string) {
-    localStorage.setItem("token", token);
+  setToken(token: string | null) {
+    accessToken = token;
   },
 
   removeToken() {
-    localStorage.removeItem("token");
+    accessToken = null;
   },
 };

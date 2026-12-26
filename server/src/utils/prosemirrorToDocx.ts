@@ -1,17 +1,29 @@
 import {
   Paragraph,
   TextRun,
+  ExternalHyperlink,
   HeadingLevel,
   BorderStyle,
+  ShadingType,
   type ParagraphChild,
 } from "docx";
+
+interface PMMark {
+  type: string;
+  attrs?: Record<string, any>;
+}
 
 interface PMNode {
   type: string;
   attrs?: Record<string, any>;
   content?: PMNode[];
   text?: string;
-  marks?: { type: string }[];
+  marks?: PMMark[];
+}
+
+interface RunOverrides {
+  italics?: boolean;
+  color?: string;
 }
 
 const HEADING_LEVELS: Record<
@@ -23,7 +35,20 @@ const HEADING_LEVELS: Record<
   3: HeadingLevel.HEADING_3,
 };
 
-function textRunFromNode(node: PMNode): TextRun {
+// Unsafe links exports as plain text
+function safeHref(node: PMNode): string | undefined {
+  const raw = node.marks?.find((m) => m.type === "link")?.attrs?.href;
+
+  return typeof raw === "string" && /^(https?:|mailto:)/i.test(raw)
+    ? raw
+    : undefined;
+}
+
+function textRunFromNode(
+  node: PMNode,
+  overrides: RunOverrides = {},
+  isLink = false,
+): TextRun {
   const marks = new Set((node.marks ?? []).map((m) => m.type));
 
   return new TextRun({
@@ -31,24 +56,46 @@ function textRunFromNode(node: PMNode): TextRun {
     bold: marks.has("bold"),
     italics: marks.has("italic"),
     strike: marks.has("strike"),
+    ...(marks.has("underline") || isLink ? { underline: {} } : {}),
+    ...(isLink ? { style: "Hyperlink" } : {}),
     ...(marks.has("code") ? { font: "Courier New" } : {}),
+    ...overrides,
   });
 }
 
-function inlineChildren(node: PMNode): ParagraphChild[] {
+function inlineChildren(
+  node: PMNode,
+  overrides: RunOverrides = {},
+): ParagraphChild[] {
   if (!node.content) {
     return [];
   }
 
-  return node.content.flatMap((child) =>
-    child.type === "text" ? [textRunFromNode(child)] : [],
-  );
+  return node.content.flatMap((child): ParagraphChild[] => {
+    if (child.type === "hardBreak") {
+      return [new TextRun({ break: 1 })];
+    }
+
+    if (child.type !== "text") {
+      return [];
+    }
+
+    const href = safeHref(child);
+    const run = textRunFromNode(child, overrides, !!href);
+
+    return href
+      ? [new ExternalHyperlink({ link: href, children: [run] })]
+      : [run];
+  });
 }
 
 export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
   const out: Paragraph[] = [];
 
-  function walk(node: PMNode, listDepth = 0, ordered = false) {
+  // Each ordered list restarts at 1
+  let listInstance = 0;
+
+  function walk(node: PMNode, listDepth = 0, ordered = false, instance = 0) {
     switch (node.type) {
       case "doc": {
         node.content?.forEach((c) => walk(c));
@@ -76,17 +123,10 @@ export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
       case "blockquote": {
         node.content?.forEach((c) => {
           if (c.type === "paragraph") {
-            const children: TextRun[] =
-              c.content
-                ?.filter((child) => child.type === "text")
-                .map(
-                  (child) =>
-                    new TextRun({
-                      text: child.text ?? "",
-                      italics: true,
-                      color: "505050",
-                    }),
-                ) ?? [];
+            const children = inlineChildren(c, {
+              italics: true,
+              color: "505050",
+            });
 
             out.push(
               new Paragraph({
@@ -104,7 +144,7 @@ export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
               }),
             );
           } else {
-            walk(c, listDepth, ordered);
+            walk(c, listDepth, ordered, instance);
           }
         });
 
@@ -116,8 +156,15 @@ export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
 
         out.push(
           new Paragraph({
-            children: [new TextRun({ text, font: "Courier New" })],
-            shading: { fill: "F4F4F5" },
+            children: text.split("\n").map(
+              (line, i) =>
+                new TextRun({
+                  text: line,
+                  font: "Courier New",
+                  break: i > 0 ? 1 : 0,
+                }),
+            ),
+            shading: { type: ShadingType.CLEAR, fill: "F4F4F5" },
           }),
         );
 
@@ -125,13 +172,15 @@ export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
       }
 
       case "bulletList": {
-        node.content?.forEach((li) => walk(li, listDepth + 1, false));
+        node.content?.forEach((li) => walk(li, listDepth + 1, false, instance));
 
         break;
       }
 
       case "orderedList": {
-        node.content?.forEach((li) => walk(li, listDepth + 1, true));
+        const listId = ++listInstance;
+
+        node.content?.forEach((li) => walk(li, listDepth + 1, true, listId));
 
         break;
       }
@@ -147,6 +196,7 @@ export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
                       numbering: {
                         reference: "default-numbering",
                         level: listDepth - 1,
+                        instance,
                       },
                     }
                   : {}),
@@ -154,7 +204,7 @@ export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
               }),
             );
           } else {
-            walk(c, listDepth, ordered);
+            walk(c, listDepth, ordered, instance);
           }
         });
 
@@ -170,7 +220,7 @@ export function proseMirrorJsonToDocxChildren(root: PMNode): Paragraph[] {
       }
 
       default: {
-        node.content?.forEach((c) => walk(c, listDepth, ordered));
+        node.content?.forEach((c) => walk(c, listDepth, ordered, instance));
       }
     }
   }

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { MessageSquare } from "lucide-react";
+import type { HocuspocusProvider } from "@hocuspocus/provider";
 import {
   Editor,
   EditorToolbar,
@@ -11,6 +12,7 @@ import { CommentHoverCard, type Comment } from "../../comment";
 import type { Editor as TiptapEditor } from "@tiptap/core";
 import type { Document } from "../document.types";
 import { BrutalButton } from "../../../components/ui/BrutalButton";
+import type * as Y from "yjs";
 
 export interface AwarenessUser {
   id: string;
@@ -30,9 +32,14 @@ interface CollaborativeEditorProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
-  onAwarenessChange: () => Promise<void>;
+  onProviderReady: (
+    ydoc: Y.Doc | null,
+    provider: HocuspocusProvider | null,
+  ) => void;
   onConnectedChange: (connected: boolean) => void;
+  onHasConnectedChange: (hasConnected: boolean) => void;
   onSyncedChange: (synced: boolean) => void;
+  onUnsyncedChangesChange: (count: number) => void;
   onEditorReady: (editor: TiptapEditor | null) => void;
   onAwarenessUsers: (users: AwarenessUser[]) => void;
   onOpenComments: () => void;
@@ -48,9 +55,11 @@ export function CollaborativeEditor({
   onZoomIn,
   onZoomOut,
   onZoomReset,
-  onAwarenessChange,
+  onProviderReady,
   onConnectedChange,
+  onHasConnectedChange,
   onSyncedChange,
+  onUnsyncedChangesChange,
   onEditorReady,
   onAwarenessUsers,
   onOpenComments,
@@ -60,14 +69,15 @@ export function CollaborativeEditor({
   const wsEnabled =
     canSave || (document.collaborators?.length ?? 0) > 0 || !!document.isPublic;
 
-  const { ydoc, provider, connected, synced } = useCollaboration({
-    documentId: document.id,
-    enabled: wsEnabled,
-    onAwarenessChange,
-  });
+  const { ydoc, provider, connected, hasConnected, synced, unsyncedChanges } =
+    useCollaboration({
+      documentId: document.id,
+      enabled: wsEnabled,
+    });
 
   useEffect(() => {
     if (!provider?.awareness) {
+      onAwarenessUsers([]);
       return;
     }
 
@@ -90,7 +100,7 @@ export function CollaborativeEditor({
     return () => {
       provider.awareness?.off("change", updateUsers);
     };
-  }, [provider]);
+  }, [provider, onAwarenessUsers]);
 
   const editor = useDocumentEditor({
     ydoc,
@@ -102,15 +112,27 @@ export function CollaborativeEditor({
 
   useEffect(() => {
     onConnectedChange(connected);
-  }, [connected]);
+  }, [connected, onConnectedChange]);
+
+  useEffect(() => {
+    onHasConnectedChange(hasConnected);
+  }, [hasConnected, onHasConnectedChange]);
 
   useEffect(() => {
     onSyncedChange(synced);
-  }, [synced]);
+  }, [synced, onSyncedChange]);
+
+  useEffect(() => {
+    onUnsyncedChangesChange(unsyncedChanges);
+  }, [unsyncedChanges, onUnsyncedChangesChange]);
 
   useEffect(() => {
     onEditorReady(editor);
-  }, [editor]);
+  }, [editor, onEditorReady]);
+
+  useEffect(() => {
+    onProviderReady(ydoc, provider);
+  }, [ydoc, provider, onProviderReady]);
 
   return (
     <>

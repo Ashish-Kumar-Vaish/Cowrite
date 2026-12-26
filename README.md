@@ -44,7 +44,7 @@ WS -.-> Redis
 
 %% dotted = Hocuspocus writing doc state back on debounce/disconnect
 %% Postgres: documents, documentVersion tables
-%% Redis: rate limiter, JWT blacklist, Hocuspocus pub/sub extension
+%% Redis: rate limiter, JWT blacklist, encrypted refresh grace cache, revoked-family markers, Hocuspocus pub/sub extension
 ```
 
 ## Stack
@@ -65,11 +65,12 @@ WS -.-> Redis
 - Users can request access to a private document, owners approve or deny
 - Version history with change summaries
 - Comments and annotations
-- AI-powered writing improvement, using a shared server key or a user-supplied Gemini API key
-- Export to PDF and DOCX
+- AI-powered writing improvement using a user-supplied Gemini API key
+- Export documents to PDF and DOCX
 - Public/private documents with shareable, role-scoped invite links
 - Recently viewed documents, tracked per user
-- JWT authentication with Redis-backed token blacklisting
+- JWT access tokens with rotating httpOnly refresh cookies, CSRF origin validation, encrypted Redis refresh grace cache, and token blacklisting
+- Live-synced document titles, permissions, and comments over Yjs metadata
 - Rate limiting on auth, AI, search and export endpoints
 
 ## Screenshots
@@ -140,9 +141,9 @@ createdb -h localhost -p 5433 -U postgres Cowrite_test
 npm test
 ```
 
-Migrations are applied automatically before the suite runs. 209 tests across 10 files. Export (PDF/DOCX) and avatar upload are not covered, since they require a real Playwright browser install and real Cloudinary credentials respectively.
+Migrations are applied automatically before the suite runs. AI tests mock the Gemini SDK, so no API key or network access is needed. 268 tests across 11 files. Export (PDF/DOCX) and avatar upload are not covered, since they require a real Playwright browser install and real Cloudinary credentials respectively.
 
-The suite logs every rejected request at `WARN`/`ERROR` level (403s, 409s, a 400 from Gemini rejecting the test's placeholder API key). That's expected and those are the negative-path tests asserting access control and error handling actually work, not failures. Look at the final `Test Files` / `Tests` summary line, not the log noise above it.
+The suite logs every rejected request at `WARN`/`ERROR` level (403s, 409s, and the simulated 500/503 Gemini failures in the AI tests). That's expected and those are the negative-path tests asserting access control and error handling actually work, not failures. Look at the final `Test Files` / `Tests` summary line, not the log noise above it.
 
 A Yjs performance benchmark is also available:
 
@@ -156,21 +157,25 @@ Expect 50-client concurrent merges to be noticeably slower (~2-3 ops/sec, hundre
 
 ### Server
 
-| Variable                | Description                  |
-| ----------------------- | ---------------------------- |
-| `PORT`                  | HTTP API port                |
-| `WS_PORT`               | WebSocket collaboration port |
-| `DATABASE_URL`          | PostgreSQL connection string |
-| `REDIS_HOST`            | Redis host                   |
-| `REDIS_PORT`            | Redis port                   |
-| `REDIS_PASSWORD`        | Redis password               |
-| `JWT_SECRET`            | Min 32 characters            |
-| `JWT_EXPIRES_IN`        | Token expiry e.g. `7d`       |
-| `FRONTEND_URL`          | Client URL for CORS          |
-| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name        |
-| `CLOUDINARY_API_KEY`    | Cloudinary API key           |
-| `CLOUDINARY_API_SECRET` | Cloudinary API secret        |
-| `GEMINI_API_KEY`        | Google Gemini API key        |
+| Variable                    | Description                                             |
+| --------------------------- | ------------------------------------------------------- |
+| `PORT`                      | HTTP API port                                           |
+| `WS_PORT`                   | WebSocket collaboration port                            |
+| `DATABASE_URL`              | PostgreSQL connection string                            |
+| `REDIS_HOST`                | Redis host                                              |
+| `REDIS_PORT`                | Redis port                                              |
+| `REDIS_PASSWORD`            | Redis password (optional)                               |
+| `REDIS_URL`                 | Full Redis URL (optional)                               |
+| `REDIS_TLS`                 | `"true"`/`"false"` for Redis TLS (optional)             |
+| `JWT_SECRET`                | Min 32 characters                                       |
+| `ENCRYPTION_KEY`            | AES-256-GCM secret (optional, falls back to JWT_SECRET) |
+| `ACCESS_TOKEN_EXPIRES_IN`   | Access token expiry (15m)                               |
+| `REFRESH_TOKEN_TTL_DAYS`    | Sliding refresh token lifetime in days (30)             |
+| `ABSOLUTE_SESSION_TTL_DAYS` | Max absolute session lifetime in days (90)              |
+| `FRONTEND_URL`              | Client URL for CORS and CSRF origin checks              |
+| `CLOUDINARY_CLOUD_NAME`     | Cloudinary cloud name                                   |
+| `CLOUDINARY_API_KEY`        | Cloudinary API key                                      |
+| `CLOUDINARY_API_SECRET`     | Cloudinary API secret                                   |
 
 ### Client
 
@@ -229,17 +234,20 @@ The relevant files are `server/Caddyfile` and `server/Dockerfile.render`. The de
 
 - Account deletion cascades owned documents with no collaborator warning, currently avoids orphaned documents with no owner.
 - Rate limiting fails open if Redis is down, it avoids blocking all traffic during a Redis outage.
-- AI requests fall back to a shared server API key with no per-user cost cap, keeps AI usable without requiring every user to bring their own key.
-- Rate limiting uses fixed windows, allowing ~2x burst at window boundaries.
+- Rate limiting uses fixed windows, allowing ~2x burst at window boundaries. Auth limiters key by IP, so users behind a shared NAT share one quota.
 - User lookup by email can reveal whether an account exists. This is inherent to the global collaborator invite search, and the risk is mitigated through rate limiting.
-- Hosted demo: PDF export is disabled, because headless Chromium does not fit in the 512 MB free instance and `Dockerfile.render` leaves it out. DOCX export works, and PDF export works with the local Docker setup. The free backend sleeps after 15 minutes idle, and startup takes roughly a minute because the server runs TypeScript directly with `tsx`.
+- If `ENCRYPTION_KEY` is not set, AES-256-GCM encryption for Gemini API keys and the refresh grace cache derives its key from `JWT_SECRET`. Set a dedicated `ENCRYPTION_KEY` in production for proper key separation.
+- Viewer comments save selected text and position snapshots in Postgres rather than mutating Yjs marks, because viewers have read-only WebSocket connections.
+- PDF export runs with a concurrency cap (2 renders at a time) and 15s timeouts to prevent one shared Chromium instance from exhausting memory.
+- Hosted demo: PDF export is disabled and returns `503`, because headless Chromium does not fit in the 512 MB free instance and `Dockerfile.render` leaves it out. DOCX export works, and PDF export works with the local Docker setup. The free backend sleeps after 15 minutes idle, and startup takes roughly a minute because the server runs TypeScript directly with `tsx`.
 
 ## Future Improvements / TODOs
 
 - No forgot-password flow, requires an email provider.
-- Gemini API key stored in plaintext, not encrypted at rest.
 - CRDT state and version snapshots grow unboundedly over long edit history.
-- JWT stored in localStorage, not in an httpOnly cookie. Refresh tokens feature is not implemented.
+- Pre-compile server TypeScript (`npm run build` → `node dist/server.js`) in `Dockerfile.render` for faster cold starts.
+- Store Cloudinary `public_id` in the DB instead of parsing it from the avatar URL on cleanup.
+- Use Yjs relative positions so viewer comment highlights anchor cleanly across edits.
 - Implement OAuth login flow, allowing users to sign in with Google, GitHub, etc.
 - Add more toolbar buttons, like align left/right, insert table, etc.
 - Add more AI features, like summarization, grammar correction, etc.
@@ -248,6 +256,7 @@ The relevant files are `server/Caddyfile` and `server/Dockerfile.render`. The de
 - Add edit/update comment in UI, api exists already.
 - Add tooltips to various UI elements like truncating text, toolbar buttons, etc.
 - Add aria labels properly.
+- Add live collaborator role update dropdown.
 
 ## Contributing
 

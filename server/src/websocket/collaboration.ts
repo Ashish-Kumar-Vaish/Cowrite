@@ -9,7 +9,8 @@ import type {
 } from "@hocuspocus/server";
 import { Redis } from "@hocuspocus/extension-redis";
 import { env } from "../config/env.js";
-import { getChangeSummary } from "../utils/document.js";
+import { getRedisConnectionOptions } from "../config/redis.js";
+import { getChangeSummary } from "../utils/document.utils.js";
 import { logger } from "../config/logger.js";
 
 const TWO_MINUTES = 2 * 60 * 1000;
@@ -20,15 +21,9 @@ export const collaborationServer = new Server({
   maxDebounce: 10000, // 10 seconds
   extensions: [
     new Redis({
-      host: env.REDIS_HOST,
-      port: env.REDIS_PORT,
+      ...getRedisConnectionOptions(),
       options: {
-        ...(env.REDIS_PASSWORD && { password: env.REDIS_PASSWORD }),
-        ...(env.REDIS_PASSWORD && { tls: {} }),
-        // Retry at most 3 seconds, then give up
-        retryStrategy: (times) => {
-          return Math.min(times * 500, 3000);
-        },
+        retryStrategy: (times) => Math.min(times * 500, 3000),
         maxRetriesPerRequest: null, // Retry indefinitely per request
       },
     }),
@@ -96,11 +91,94 @@ export const collaborationServer = new Server({
       throw new Error("Access denied");
     }
 
-    if (collaborator?.role === "VIEWER") {
-      connectionConfig.readOnly = true;
+    // Only the OWNER and EDITOR can write, outsiders and
+    // removed collaborators on public documents are read-only.
+    connectionConfig.readOnly = !isOwner && collaborator?.role !== "EDITOR";
+
+    logger.info({ documentName, userId }, "Hocuspocus auth succeeded");
+
+    return {
+      userId,
+      tokenExpiresAt: payload.exp * 1000,
+    };
+  },
+
+  // Reauthenticate an already connected socket when the provider calls sendToken().
+  // This refreshes both tokenExpiresAt and connection.readOnly
+  // without requiring a WebSocket reconnect.
+  async onTokenSync({ token, documentName, connection }) {
+    const document = await prisma.document.findUnique({
+      where: { id: documentName },
+      include: { collaborators: true },
+    });
+
+    if (!document) {
+      logger.warn(
+        { documentName },
+        "Hocuspocus token sync failed: document not found",
+      );
+
+      throw new Error("Document not found");
     }
 
-    return { userId, documentTitle: document.title };
+    if (!token) {
+      if (!document.isPublic) {
+        throw new Error("Unauthorized");
+      }
+
+      connection.readOnly = true;
+
+      return {
+        userId: "anonymous",
+        tokenExpiresAt: undefined,
+      };
+    }
+
+    let payload;
+
+    try {
+      payload = verifyToken(token);
+    } catch (error) {
+      logger.warn(
+        { err: error, documentName },
+        "Hocuspocus token sync failed: invalid token",
+      );
+
+      throw new Error("Unauthorized");
+    }
+
+    const userId = payload.id;
+    const isOwner = document.ownerId === userId;
+    const collaborator = document.collaborators.find(
+      (c) => c.userId === userId,
+    );
+    const isCollaborator = !!collaborator;
+
+    if (!document.isPublic && !isOwner && !isCollaborator) {
+      logger.warn(
+        { documentName, userId },
+        "Hocuspocus token sync failed: access denied",
+      );
+
+      throw new Error("Access denied");
+    }
+
+    // Recalculate permissions as well as expiry so role changes and
+    // removals on public docs take effect immediately.
+    connection.readOnly = !isOwner && collaborator?.role !== "EDITOR";
+
+    return {
+      userId,
+      tokenExpiresAt: payload.exp * 1000,
+    };
+  },
+
+  async beforeHandleMessage({ context }) {
+    const { tokenExpiresAt } = context as { tokenExpiresAt?: number };
+
+    if (tokenExpiresAt && Date.now() >= tokenExpiresAt) {
+      throw new Error("Token expired");
+    }
   },
 
   async onLoadDocument({ documentName, document }: onLoadDocumentPayload) {
@@ -129,28 +207,47 @@ export const collaborationServer = new Server({
     lastContext,
   }: onStoreDocumentPayload) {
     try {
-      const { userId, documentTitle } = lastContext as {
-        userId: string;
-        documentTitle: string;
-      };
+      const context = lastContext as
+        | {
+            userId?: string;
+          }
+        | undefined;
 
-      // Skip storing if the user is anonymous
-      // anonymous users can only read the document
-      if (userId === "anonymous") {
+      // Anonymous connections are read-only.
+      if (context?.userId === "anonymous") {
         return;
       }
 
       const update = Y.encodeStateAsUpdate(document);
       const content = Buffer.from(update).toString("base64");
 
-      // Update the document content in the database
-      await prisma.document.update({
+      const rawMetaTitle = document
+        .getMap<string | number>("meta")
+        .get("title");
+
+      const metaTitle =
+        typeof rawMetaTitle === "string" && rawMetaTitle.trim().length > 0
+          ? rawMetaTitle.trim().slice(0, 100)
+          : undefined;
+
+      const savedDocument = await prisma.document.update({
         where: { id: documentName },
-        data: { content },
+        data: {
+          content,
+          ...(metaTitle ? { title: metaTitle } : {}),
+        },
+        select: { title: true },
       });
 
-      // Update the latest version if no version exists
-      // or if the last version is older than 2 minutes
+      if (!context?.userId) {
+        logger.debug(
+          { documentName },
+          "Document content stored without creating a version because no user context exists",
+        );
+
+        return;
+      }
+
       const lastVersion = await prisma.documentVersion.findFirst({
         where: { documentId: documentName },
         orderBy: { createdAt: "desc" },
@@ -162,21 +259,24 @@ export const collaborationServer = new Server({
       ) {
         let prevDoc: Y.Doc | null = null;
 
-        if (lastVersion?.content) {
-          prevDoc = new Y.Doc();
-          const prevUpdate = Buffer.from(lastVersion.content, "base64");
-          Y.applyUpdate(prevDoc, prevUpdate);
-        }
+        try {
+          if (lastVersion?.content) {
+            prevDoc = new Y.Doc();
+            Y.applyUpdate(prevDoc, Buffer.from(lastVersion.content, "base64"));
+          }
 
-        await prisma.documentVersion.create({
-          data: {
-            documentId: documentName,
-            authorId: userId,
-            title: documentTitle,
-            content,
-            changeSummary: getChangeSummary(prevDoc, document),
-          },
-        });
+          await prisma.documentVersion.create({
+            data: {
+              documentId: documentName,
+              authorId: context.userId,
+              title: metaTitle ?? savedDocument.title,
+              content,
+              changeSummary: getChangeSummary(prevDoc, document),
+            },
+          });
+        } finally {
+          prevDoc?.destroy();
+        }
       }
     } catch (error) {
       logger.error({ err: error, documentName }, "Failed to store document");
@@ -185,3 +285,57 @@ export const collaborationServer = new Server({
     }
   },
 });
+
+async function bumpMetaCounter(
+  documentId: string,
+  key: "permissionsVersion" | "commentsVersion",
+) {
+  let connection;
+
+  try {
+    connection =
+      await collaborationServer.hocuspocus.openDirectConnection(documentId);
+
+    await connection.transact((document) => {
+      const meta = document.getMap<string | number>("meta");
+      const current = meta.get(key);
+
+      meta.set(key, typeof current === "number" ? current + 1 : 1);
+    });
+  } catch (error) {
+    logger.error(
+      { err: error, documentId, key },
+      "Failed to bump meta counter",
+    );
+  } finally {
+    if (connection) {
+      await connection.disconnect().catch((disconnectErr) => {
+        logger.error(
+          { err: disconnectErr, documentId, key },
+          "Failed to disconnect direct Hocuspocus connection",
+        );
+      });
+    }
+  }
+}
+
+export async function notifyPermissionsChanged(documentId: string) {
+  await bumpMetaCounter(documentId, "permissionsVersion");
+}
+
+export async function notifyCommentsChanged(documentId: string) {
+  await bumpMetaCounter(documentId, "commentsVersion");
+}
+
+export function closeDocumentConnections(documentId: string) {
+  try {
+    if (collaborationServer.hocuspocus) {
+      collaborationServer.hocuspocus.closeConnections(documentId);
+    }
+  } catch (error) {
+    logger.error(
+      { err: error, documentId },
+      "Failed to close document WebSocket connections",
+    );
+  }
+}

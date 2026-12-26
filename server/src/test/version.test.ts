@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import supertest from "supertest";
+import * as Y from "yjs";
 import app from "../app.js";
 import { prisma } from "../config/db.js";
 
@@ -43,7 +44,107 @@ let viewerId: string;
 let documentId: string;
 let versionId: string;
 
-const fakeContent = Buffer.from("fake yjs content").toString("base64");
+function createVersionContent(title: string): string {
+  const ydoc = new Y.Doc();
+
+  ydoc.getMap<string | number>("meta").set("title", title);
+
+  const paragraph = new Y.XmlElement("paragraph");
+  const text = new Y.XmlText();
+
+  text.insert(0, "Historical document body");
+  paragraph.insert(0, [text]);
+
+  ydoc.getXmlFragment("default").insert(0, [paragraph]);
+
+  const content = Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString("base64");
+
+  ydoc.destroy();
+
+  return content;
+}
+
+function readTitleFromContent(content: string): string | undefined {
+  const ydoc = new Y.Doc();
+
+  Y.applyUpdate(ydoc, Buffer.from(content, "base64"));
+
+  const title = ydoc.getMap<string | number>("meta").get("title");
+
+  ydoc.destroy();
+
+  return typeof title === "string" ? title : undefined;
+}
+
+function readPermissionsVersionFromContent(
+  content: string,
+): number | undefined {
+  const ydoc = new Y.Doc();
+
+  Y.applyUpdate(ydoc, Buffer.from(content, "base64"));
+
+  const version = ydoc
+    .getMap<string | number>("meta")
+    .get("permissionsVersion");
+
+  ydoc.destroy();
+
+  return typeof version === "number" ? version : undefined;
+}
+
+function readBodyFromContent(content: string): string {
+  const ydoc = new Y.Doc();
+
+  Y.applyUpdate(ydoc, Buffer.from(content, "base64"));
+
+  const body = ydoc.getXmlFragment("default").toString();
+
+  ydoc.destroy();
+
+  return body;
+}
+
+async function waitForPermissionsVersion(
+  targetDocumentId: string,
+  expectedVersion: number,
+  timeoutMs = 8000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const document = await prisma.document.findUnique({
+      where: { id: targetDocumentId },
+      select: { content: true },
+    });
+
+    if (document?.content) {
+      const ydoc = new Y.Doc();
+
+      try {
+        Y.applyUpdate(ydoc, Buffer.from(document.content, "base64"));
+
+        if (
+          ydoc.getMap<string | number>("meta").get("permissionsVersion") ===
+          expectedVersion
+        ) {
+          return;
+        }
+      } catch {
+        // Wait for the collaboration update to finish persisting.
+      } finally {
+        ydoc.destroy();
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error(
+    `Document ${targetDocumentId} did not persist permissionsVersion ${expectedVersion} within ${timeoutMs}ms`,
+  );
+}
+
+const versionContent = createVersionContent("Historical Version Title");
 
 beforeAll(async () => {
   await prisma.user.deleteMany({
@@ -61,10 +162,16 @@ beforeAll(async () => {
     request.post("/api/auth/register").send(outsider),
   ]);
 
+  expect(ownerRes.status).toBe(201);
+  expect(editorRes.status).toBe(201);
+  expect(viewerRes.status).toBe(201);
+  expect(outsiderRes.status).toBe(201);
+
   ownerToken = ownerRes.body.token;
   editorToken = editorRes.body.token;
   viewerToken = viewerRes.body.token;
   outsiderToken = outsiderRes.body.token;
+
   ownerId = ownerRes.body.user.id;
   editorId = editorRes.body.user.id;
   viewerId = viewerRes.body.user.id;
@@ -74,18 +181,33 @@ beforeAll(async () => {
     .set("Authorization", `Bearer ${ownerToken}`)
     .send({ title: "Version Test Doc" });
 
+  expect(docRes.status).toBe(201);
+
   documentId = docRes.body.id;
 
-  await Promise.all([
-    request
-      .post(`/api/document/${documentId}/collaborator`)
-      .set("Authorization", `Bearer ${ownerToken}`)
-      .send({ userId: editorId, role: "EDITOR" }),
-    request
-      .post(`/api/document/${documentId}/collaborator`)
-      .set("Authorization", `Bearer ${ownerToken}`)
-      .send({ userId: viewerId, role: "VIEWER" }),
-  ]);
+  const editorCollaboratorRes = await request
+    .post(`/api/document/${documentId}/collaborator`)
+    .set("Authorization", `Bearer ${ownerToken}`)
+    .send({
+      userId: editorId,
+      role: "EDITOR",
+    });
+
+  expect([200, 201]).toContain(editorCollaboratorRes.status);
+
+  await waitForPermissionsVersion(documentId, 1);
+
+  const viewerCollaboratorRes = await request
+    .post(`/api/document/${documentId}/collaborator`)
+    .set("Authorization", `Bearer ${ownerToken}`)
+    .send({
+      userId: viewerId,
+      role: "VIEWER",
+    });
+
+  expect([200, 201]).toContain(viewerCollaboratorRes.status);
+
+  await waitForPermissionsVersion(documentId, 2);
 });
 
 afterAll(async () => {
@@ -105,8 +227,8 @@ describe("Versions", () => {
         data: {
           documentId,
           authorId: ownerId,
-          title: "Version 1",
-          content: fakeContent,
+          title: "Historical Version Title",
+          content: versionContent,
         },
       });
 
@@ -149,6 +271,7 @@ describe("Versions", () => {
 
     it("should reject unauthenticated request", async () => {
       const res = await request.get(`/api/version/${documentId}`);
+
       expect(res.status).toBe(401);
     });
   });
@@ -156,6 +279,7 @@ describe("Versions", () => {
   describe("PUT /api/version/:id/restore", () => {
     it("should reject unauthenticated request", async () => {
       const res = await request.put(`/api/version/${versionId}/restore`);
+
       expect(res.status).toBe(401);
     });
 
@@ -173,6 +297,98 @@ describe("Versions", () => {
         .set("Authorization", `Bearer ${editorToken}`);
 
       expect(res.status).toBe(200);
+    });
+
+    it("should preserve the current document title, permissionsVersion, and historical body when restoring", async () => {
+      const currentTitle = "Current Title Must Survive Restore";
+
+      const updateTitleRes = await request
+        .put(`/api/document/${documentId}`)
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ title: currentTitle });
+
+      expect(updateTitleRes.status).toBe(200);
+      expect(updateTitleRes.body.title).toBe(currentTitle);
+
+      const restoreRes = await request
+        .put(`/api/version/${versionId}/restore`)
+        .set("Authorization", `Bearer ${ownerToken}`);
+
+      expect(restoreRes.status).toBe(200);
+      expect(restoreRes.body.title).toBe(currentTitle);
+
+      expect(readTitleFromContent(restoreRes.body.content)).toBe(currentTitle);
+      expect(readPermissionsVersionFromContent(restoreRes.body.content)).toBe(
+        2,
+      );
+
+      expect(readBodyFromContent(restoreRes.body.content)).toContain(
+        "Historical document body",
+      );
+
+      const databaseDocument = await prisma.document.findUnique({
+        where: { id: documentId },
+        select: {
+          title: true,
+          content: true,
+        },
+      });
+
+      expect(databaseDocument).not.toBeNull();
+      expect(databaseDocument?.title).toBe(currentTitle);
+      expect(databaseDocument?.content).toBe(restoreRes.body.content);
+
+      expect(readTitleFromContent(databaseDocument!.content)).toBe(
+        currentTitle,
+      );
+      expect(readPermissionsVersionFromContent(databaseDocument!.content)).toBe(
+        2,
+      );
+
+      expect(readBodyFromContent(databaseDocument!.content)).toContain(
+        "Historical document body",
+      );
+
+      const restoreSnapshot = await prisma.documentVersion.findFirst({
+        where: {
+          documentId,
+          changeSummary: {
+            startsWith: "Restored from version",
+          },
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+      });
+
+      expect(restoreSnapshot).not.toBeNull();
+      expect(restoreSnapshot?.authorId).toBe(ownerId);
+      expect(restoreSnapshot?.title).toBe(currentTitle);
+      expect(restoreSnapshot?.content).toBe(databaseDocument!.content);
+    });
+
+    it("should return 400 when restoring a version with corrupted content", async () => {
+      const corruptVersion = await prisma.documentVersion.create({
+        data: {
+          documentId,
+          authorId: ownerId,
+          title: "Corrupt Version",
+          content: "not-valid-yjs-base64!!!",
+        },
+      });
+
+      try {
+        const res = await request
+          .put(`/api/version/${corruptVersion.id}/restore`)
+          .set("Authorization", `Bearer ${ownerToken}`);
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("VALIDATION_ERROR");
+      } finally {
+        await prisma.documentVersion.delete({
+          where: { id: corruptVersion.id },
+        });
+      }
     });
 
     it("should reject viewer from restoring a version", async () => {
@@ -203,6 +419,7 @@ describe("Versions", () => {
   describe("DELETE /api/version/:id", () => {
     it("should reject unauthenticated request", async () => {
       const res = await request.delete(`/api/version/${versionId}`);
+
       expect(res.status).toBe(401);
     });
 

@@ -24,7 +24,8 @@ export function useDocument(id: string) {
       setDocument(data);
     } catch (err) {
       setError(getErrorMessage(err, "Failed to load document"));
-      setErrorStatus(err instanceof Response ? err.status : null);
+      const status = (err as Error & { status?: number })?.status;
+      setErrorStatus(typeof status === "number" ? status : null);
     } finally {
       setLoading(false);
       isInitialLoad.current = false;

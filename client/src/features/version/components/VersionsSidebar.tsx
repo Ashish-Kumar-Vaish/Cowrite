@@ -72,6 +72,10 @@ export function VersionsSidebar({
   const dateKeys = Object.keys(groupedVersions);
 
   const handleRestore = async (version: Version) => {
+    if (restoring !== null) {
+      return;
+    }
+
     setRestoring(version.id);
     setActionError(null);
 
@@ -216,7 +220,7 @@ export function VersionsSidebar({
                       <Button
                         className="btn-secondary text-xs flex-1"
                         onClick={() => handleRestore(mainVersion)}
-                        disabled={restoring === mainVersion.id}
+                        disabled={restoring !== null}
                       >
                         <RotateCcw size={13} />
                         {restoring === mainVersion.id
@@ -228,7 +232,7 @@ export function VersionsSidebar({
                         <Button
                           className="btn-red"
                           onClick={() => handleDelete(mainVersion.id)}
-                          disabled={deleting === mainVersion.id}
+                          disabled={deleting !== null || restoring !== null}
                         >
                           <Trash2 size={13} />
                         </Button>
@@ -244,7 +248,7 @@ export function VersionsSidebar({
                         className="ml-9 last:mb-2 pl-4 pr-6 py-4 flex flex-col gap-3 
                         relative border-l-3 border-yellow-400"
                       >
-                        <div className="flex flex-col gap-1 ">
+                        <div className="flex flex-col gap-1">
                           <p className="font-black text-sm leading-tight text-black/70">
                             {sub.title}
                           </p>
@@ -279,17 +283,17 @@ export function VersionsSidebar({
                           <Button
                             className="btn-secondary text-xs flex-1"
                             onClick={() => handleRestore(sub)}
-                            disabled={restoring === sub.id}
+                            disabled={restoring !== null}
                           >
                             <RotateCcw size={13} />
-                            Restore
+                            {restoring === sub.id ? "Restoring..." : "Restore"}
                           </Button>
 
                           {isOwner && (
                             <Button
                               className="btn-red"
                               onClick={() => handleDelete(sub.id)}
-                              disabled={deleting === sub.id}
+                              disabled={deleting !== null || restoring !== null}
                             >
                               <Trash2 size={13} />
                             </Button>

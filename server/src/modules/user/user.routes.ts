@@ -1,12 +1,13 @@
 import { Router } from "express";
 import { userController } from "./user.controller.js";
 import { authenticate } from "../../middleware/auth.js";
-import { validate } from "../../middleware/validate.js";
+import { validate, validateQuery } from "../../middleware/validate.js";
 import {
   updateProfileSchema,
   updateEmailSchema,
   updatePasswordSchema,
   updateGeminiApiKeySchema,
+  searchByEmailQuerySchema,
 } from "./user.schema.js";
 import { searchLimiter } from "../../middleware/rateLimiter.js";
 import {
@@ -20,6 +21,7 @@ router.get(
   "/search",
   authenticate,
   searchLimiter,
+  validateQuery(searchByEmailQuerySchema),
   userController.searchByEmail,
 );
 router.get("/:username", userController.getPublicProfile);
@@ -49,7 +51,7 @@ router.put(
   userController.updatePassword,
 );
 router.put(
-  "/gemini-key",
+  "/me/gemini-key",
   authenticate,
   validate(updateGeminiApiKeySchema),
   userController.updateGeminiApiKey,

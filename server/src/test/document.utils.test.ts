@@ -1,8 +1,7 @@
 import { describe, it, expect } from "vitest";
 import * as Y from "yjs";
-import { wordCount, getChangeSummary } from "../utils/document.js";
+import { wordCount, getChangeSummary } from "../utils/document.utils.js";
 
-// Helper to create a Yjs doc with XML content
 const createDocWithContent = (content: string): Y.Doc => {
   const doc = new Y.Doc();
   const fragment = doc.getXmlFragment("default");
@@ -33,6 +32,10 @@ describe("wordCount", () => {
     expect(wordCount("<p>hello world</p>")).toBe(2);
   });
 
+  it("counts words separated only by HTML tags as separate words", () => {
+    expect(wordCount("<p>hello</p><p>world</p>")).toBe(2);
+  });
+
   it("strips nested HTML tags", () => {
     expect(wordCount("<p><strong>hello</strong> <em>world</em></p>")).toBe(2);
   });
@@ -54,7 +57,6 @@ describe("wordCount", () => {
   });
 
   it("counts punctuation-only content as a single word", () => {
-    // pins current behavior: no whitespace to split on, so this counts as 1
     expect(wordCount("...")).toBe(1);
   });
 });

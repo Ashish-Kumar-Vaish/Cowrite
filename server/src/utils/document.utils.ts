@@ -1,9 +1,9 @@
 import * as Y from "yjs";
 
-// Removes HTML tags and split by whitespace
+// Replaces HTML tags with spaces so adjacent blocks don't merge into one word
 export function wordCount(text: string): number {
   return text
-    .replace(/<[^>]*>/g, "")
+    .replace(/<[^>]*>/g, " ")
     .split(/\s+/)
     .filter(Boolean).length;
 }
@@ -17,8 +17,6 @@ export function getChangeSummary(
     return "Initial version";
   }
 
-  // Converts Y.Doc to plain text because
-  // Y.XmlFragment is not JSON serializable
   const prevText = prevDoc.getXmlFragment("default").toString();
   const currText = currDoc.getXmlFragment("default").toString();
 

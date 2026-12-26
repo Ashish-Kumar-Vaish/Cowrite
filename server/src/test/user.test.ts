@@ -2,8 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import supertest from "supertest";
 import app from "../app.js";
 import { prisma } from "../config/db.js";
+import { env } from "../config/env.js";
 
 const request = supertest(app);
+const refreshOrigin = new URL(env.FRONTEND_URL).origin;
 
 const user = {
   name: "User Test",
@@ -218,7 +220,16 @@ describe("User", () => {
       expect(res.status).toBe(401);
     });
 
-    it("should update password with correct current password", async () => {
+    it("should update password and revoke existing refresh tokens", async () => {
+      const sessionAgent = supertest.agent(app);
+
+      const loginRes = await sessionAgent.post("/api/auth/login").send({
+        identifier: "updateduser@example.com",
+        password: user.password,
+      });
+
+      expect(loginRes.status).toBe(200);
+
       const res = await request
         .put("/api/user/me/password")
         .set("Authorization", `Bearer ${userToken}`)
@@ -228,6 +239,12 @@ describe("User", () => {
         });
 
       expect(res.status).toBe(200);
+
+      const refreshRes = await sessionAgent
+        .post("/api/auth/refresh")
+        .set("Origin", refreshOrigin);
+
+      expect(refreshRes.status).toBe(401);
     });
 
     it("should reject with wrong current password", async () => {
@@ -243,10 +260,10 @@ describe("User", () => {
     });
   });
 
-  describe("PUT /api/user/gemini-key", () => {
+  describe("PUT /api/user/me/gemini-key", () => {
     it("should update gemini api key", async () => {
       const res = await request
-        .put("/api/user/gemini-key")
+        .put("/api/user/me/gemini-key")
         .set("Authorization", `Bearer ${userToken}`)
         .send({ apiKey: "AIzaSyTestKey1234567890abcdef" });
 
@@ -256,7 +273,7 @@ describe("User", () => {
 
     it("should reject empty string api key", async () => {
       const res = await request
-        .put("/api/user/gemini-key")
+        .put("/api/user/me/gemini-key")
         .set("Authorization", `Bearer ${userToken}`)
         .send({ apiKey: "" });
 
@@ -265,7 +282,7 @@ describe("User", () => {
 
     it("should reject api key exceeding max length", async () => {
       const res = await request
-        .put("/api/user/gemini-key")
+        .put("/api/user/me/gemini-key")
         .set("Authorization", `Bearer ${userToken}`)
         .send({ apiKey: "a".repeat(201) });
 
@@ -274,7 +291,7 @@ describe("User", () => {
 
     it("should clear gemini api key", async () => {
       const res = await request
-        .put("/api/user/gemini-key")
+        .put("/api/user/me/gemini-key")
         .set("Authorization", `Bearer ${userToken}`)
         .send({ apiKey: null });
 
@@ -284,7 +301,7 @@ describe("User", () => {
 
     it("should reject unauthenticated request", async () => {
       const res = await request
-        .put("/api/user/gemini-key")
+        .put("/api/user/me/gemini-key")
         .send({ apiKey: "somekey" });
       expect(res.status).toBe(401);
     });

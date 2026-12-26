@@ -25,12 +25,13 @@ import { documentService } from "../document.service";
 interface DocumentHeaderProps {
   document: Document;
   connected: boolean;
+  hasConnected: boolean;
   synced: boolean;
+  unsyncedChanges: number;
   canSave: boolean;
   isOwner: boolean;
   isViewer: boolean;
   isEditor: boolean;
-  isAnonymous: boolean;
   onTitleChange: (title: string) => void;
   onSettingsOpen: () => void;
   onHistoryOpen: () => void;
@@ -41,12 +42,13 @@ interface DocumentHeaderProps {
 export function DocumentHeader({
   document,
   connected,
+  hasConnected,
   synced,
+  unsyncedChanges,
   canSave,
   isOwner,
   isViewer,
   isEditor,
-  isAnonymous,
   onTitleChange,
   onSettingsOpen,
   onHistoryOpen,
@@ -61,6 +63,8 @@ export function DocumentHeader({
 
   const canSeeVersions = isOwner || isEditor;
   const canSeeComments = isOwner || isEditor || isViewer;
+  const isOffline = hasConnected && !connected;
+  const isConnecting = !hasConnected && !connected;
 
   useEventListener("mousedown", (e) => {
     if (
@@ -76,7 +80,7 @@ export function DocumentHeader({
   });
 
   const handleDownload = async (format: "docx" | "pdf") => {
-    if (!synced) {
+    if (connected && (!synced || unsyncedChanges > 0)) {
       toast("Document is still syncing. Please wait.", "error");
       return;
     }
@@ -104,7 +108,11 @@ export function DocumentHeader({
         <div
           className={cn(
             "w-2.5 h-2.5 m-2 rounded-full border-2 border-black shrink-0",
-            connected ? "bg-lime-400" : "bg-red-400",
+            connected
+              ? "bg-lime-400"
+              : isConnecting
+                ? "bg-yellow-300"
+                : "bg-red-400",
           )}
         />
 
@@ -147,11 +155,19 @@ export function DocumentHeader({
         </div>
 
         {/* Status */}
-        {isViewer || isAnonymous ? (
+        {isOffline ? (
+          <span className="hidden sm:block text-xs font-black uppercase tracking-widest text-red-500">
+            {!canSave ? "View only · Offline" : "Offline"}
+          </span>
+        ) : isConnecting ? (
+          <span className="hidden sm:block text-xs font-black uppercase tracking-widest text-yellow-600">
+            {!canSave ? "View only · Connecting..." : "Connecting..."}
+          </span>
+        ) : !canSave ? (
           <span className="hidden sm:block text-xs font-black uppercase tracking-widest text-black/30">
             View only
           </span>
-        ) : !synced ? (
+        ) : !synced || unsyncedChanges > 0 ? (
           <span className="hidden sm:block text-xs font-black uppercase tracking-widest text-yellow-600">
             Saving...
           </span>
