@@ -332,9 +332,14 @@ export const authService = {
   },
 
   async cleanupExpiredRefreshTokens() {
+    const revokedCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000); // 7 days ago
+
     const { count } = await prisma.refreshToken.deleteMany({
       where: {
-        OR: [{ expiresAt: { lt: new Date() } }, { revokedAt: { not: null } }],
+        OR: [
+          { expiresAt: { lt: new Date() } },
+          { revokedAt: { lt: revokedCutoff } },
+        ],
       },
     });
 
