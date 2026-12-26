@@ -179,10 +179,10 @@ Expect 50-client concurrent merges to be noticeably slower (~2-3 ops/sec, hundre
 
 ### Client
 
-| Variable           | Description             |
-| ------------------ | ----------------------- |
-| `VITE_BACKEND_URL` | Backend Node server URL |
-| `VITE_WS_URL`      | WebSocket server URL    |
+| Variable           | Description                                          |
+| ------------------ | ---------------------------------------------------- |
+| `VITE_BACKEND_URL` | Backend API base URL (your Vercel URL in prod)       |
+| `VITE_WS_URL`      | WebSocket server URL (`wss://<render-host>` in prod) |
 
 ## Deployment
 
@@ -195,6 +195,7 @@ Browser["Browser (React SPA)"]
 
 subgraph Vercel ["Vercel"]
     Static["Static frontend build"]
+    Rewrite["/api/* rewrite proxy"]
 end
 
 subgraph Render ["Render free web service (one Docker container)"]
@@ -207,7 +208,8 @@ Neon[("Neon Postgres")]
 Upstash[("Upstash Redis")]
 
 Browser -- "loads app" --> Static
-Browser -- "HTTPS /api/*" --> Caddy
+Browser -- "HTTPS /api/*" --> Rewrite
+Rewrite --> Caddy
 Browser -- "WSS upgrade" --> Caddy
 Caddy -- "/api/*" --> API
 Caddy -- "everything else" --> WS
@@ -226,9 +228,11 @@ Instead of changing the application code, a Caddy process runs in the same conta
 - `/api/*` goes to Express on `localhost:3000`
 - everything else, including WebSocket upgrade requests, goes to Hocuspocus on `localhost:1234`
 
-The client then uses one host for both: `VITE_BACKEND_URL=https://<host>` and `VITE_WS_URL=wss://<host>`.
+Because Vercel and Render are on different root domains, `client/vercel.json` rewrites `/api/*` through Vercel so refresh cookies stay first-party (preventing browsers from blocking them as third-party cookies on reload). In production, `VITE_BACKEND_URL` points to the Vercel URL while `VITE_WS_URL` points directly to `wss://<render-host>`.
 
-The relevant files are `server/Caddyfile` and `server/Dockerfile.render`. The default `server/Dockerfile` is for local development only.
+Caddy also sets `trusted_proxies static private_ranges` so `X-Forwarded-For` is preserved, and Express uses `trust proxy = 5` in production to resolve the real client IP through the `Vercel → Cloudflare → Render → Caddy` proxy chain for per-IP rate limiting.
+
+The relevant files are `client/vercel.json`, `server/Caddyfile`, and `server/Dockerfile.render`. The default `server/Dockerfile` is for local development only.
 
 ## Known Tradeoffs
 
@@ -236,7 +240,7 @@ The relevant files are `server/Caddyfile` and `server/Dockerfile.render`. The de
 - Rate limiting fails open if Redis is down, it avoids blocking all traffic during a Redis outage.
 - Rate limiting uses fixed windows, allowing ~2x burst at window boundaries. Auth limiters key by IP, so users behind a shared NAT share one quota.
 - User lookup by email can reveal whether an account exists. This is inherent to the global collaborator invite search, and the risk is mitigated through rate limiting.
-- If `ENCRYPTION_KEY` is not set, AES-256-GCM encryption for Gemini API keys and the refresh grace cache derives its key from `JWT_SECRET`. Set a dedicated `ENCRYPTION_KEY` in production for proper key separation.
+- If `ENCRYPTION_KEY` is not set, AES-256-GCM encryption for Gemini API keys and the refresh grace cache derives its key from `JWT_SECRET`. Set a dedicated `ENCRYPTION_KEY` in production for proper key separation. Only `enc:v1:`-encrypted Gemini keys are accepted (legacy plaintext values are rejected).
 - Viewer comments save selected text and position snapshots in Postgres rather than mutating Yjs marks, because viewers have read-only WebSocket connections.
 - PDF export runs with a concurrency cap (2 renders at a time) and 15s timeouts to prevent one shared Chromium instance from exhausting memory.
 - Hosted demo: PDF export is disabled and returns `503`, because headless Chromium does not fit in the 512 MB free instance and `Dockerfile.render` leaves it out. DOCX export works, and PDF export works with the local Docker setup. The free backend sleeps after 15 minutes idle, and startup takes roughly a minute because the server runs TypeScript directly with `tsx`.
