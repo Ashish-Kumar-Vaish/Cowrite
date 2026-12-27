@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import routes from "./routes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { env } from "./config/env.js";
@@ -8,6 +9,12 @@ import cookieParser from "cookie-parser";
 const app = express();
 
 app.set("trust proxy", env.NODE_ENV === "production" ? 5 : 1);
+
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  }),
+);
 
 app.use(
   cors({

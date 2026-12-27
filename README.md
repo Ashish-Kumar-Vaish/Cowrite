@@ -43,14 +43,15 @@ WS -.-> Postgres
 WS -.-> Redis
 
 %% dotted = Hocuspocus writing doc state back on debounce/disconnect
-%% Postgres: documents, documentVersion tables
+%% Postgres: users, documents, versions, comments, collaborators, views, shared links, access requests, refresh tokens
 %% Redis: rate limiter, JWT blacklist, encrypted refresh grace cache, revoked-family markers, Hocuspocus pub/sub extension
 ```
 
 ## Stack
 
 - **Frontend:** React, TypeScript, Tiptap, Yjs, TailwindCSS
-- **Backend:** Node.js, Express, Hocuspocus, Prisma, Playwright
+- **Backend:** Node.js, Express, Hocuspocus, Prisma, Helmet, Playwright
+- **Testing:** Vitest
 - **Database:** PostgreSQL
 - **Cache:** Redis
 - **Storage:** Cloudinary
@@ -71,7 +72,8 @@ WS -.-> Redis
 - Recently viewed documents, tracked per user
 - JWT access tokens with rotating httpOnly refresh cookies, CSRF origin validation, encrypted Redis refresh grace cache, and token blacklisting
 - Live-synced document titles, permissions, and comments over Yjs metadata
-- Rate limiting on auth, AI, search and export endpoints
+- Rate limiting on auth, AI, search and export endpoints (including per-account login throttling)
+- HTTP security headers via `helmet` and server-side WebSocket permission revocation
 
 ## Screenshots
 
@@ -129,7 +131,7 @@ docker compose exec server npx prisma migrate dev
 - API: `http://localhost:3000`
 - WebSocket collaboration: `ws://localhost:1234`
 
-`--build` and migrations are only needed on first run or after changing dependencies/schema, plain `docker compose up` or `docker compose up -d` covers everyday restarts.
+`--build` and migrations are only needed on first run or after changing dependencies/schema. Plain `docker compose up` or `docker compose up -d` covers everyday restarts.
 
 ### Testing
 
@@ -141,9 +143,9 @@ createdb -h localhost -p 5433 -U postgres Cowrite_test
 npm test
 ```
 
-Migrations are applied automatically before the suite runs. AI tests mock the Gemini SDK, so no API key or network access is needed. 268 tests across 11 files. Export (PDF/DOCX) and avatar upload are not covered, since they require a real Playwright browser install and real Cloudinary credentials respectively.
+Migrations are applied automatically before the suite runs. AI tests mock the Gemini SDK, so no API key or network access is needed. There are 291 tests across 12 files. Export (PDF/DOCX) and avatar upload are not covered, since they require a real Playwright browser install and real Cloudinary credentials respectively.
 
-The suite logs every rejected request at `WARN`/`ERROR` level (403s, 409s, and the simulated 500/503 Gemini failures in the AI tests). That's expected and those are the negative-path tests asserting access control and error handling actually work, not failures. Look at the final `Test Files` / `Tests` summary line, not the log noise above it.
+The suite logs every rejected request at `WARN`/`ERROR` level (403s, 409s, and the simulated 500/503 Gemini failures in the AI tests). That's expected. Those are the negative-path tests asserting access control and error handling actually work, not failures. Look at the final `Test Files` / `Tests` summary line, not the log noise above it.
 
 A Yjs performance benchmark is also available:
 
@@ -151,7 +153,7 @@ A Yjs performance benchmark is also available:
 npm run benchmark
 ```
 
-Expect 50-client concurrent merges to be noticeably slower (~2-3 ops/sec, hundreds of ms) than single inserts (thousands of ops/sec), that's the CRDT merge cost scaling with concurrent client count, not a regression.
+Expect 50-client concurrent merges to be noticeably slower (~2-3 ops/sec, hundreds of ms) than single inserts (thousands of ops/sec). That's the CRDT merge cost scaling with concurrent client count, not a regression.
 
 ## Environment Variables
 
@@ -232,17 +234,21 @@ Because Vercel and Render are on different root domains, `client/vercel.json` re
 
 Caddy also sets `trusted_proxies static private_ranges` so `X-Forwarded-For` is preserved, and Express uses `trust proxy = 5` in production to resolve the real client IP through the `Vercel → Cloudflare → Render → Caddy` proxy chain for per-IP rate limiting.
 
+Render is configured with `/api/health` as its Health Check Path so deploys wait until Express is actually ready before marking the service live.
+
 The relevant files are `client/vercel.json`, `server/Caddyfile`, and `server/Dockerfile.render`. The default `server/Dockerfile` is for local development only.
 
 ## Known Tradeoffs
 
-- Account deletion cascades owned documents with no collaborator warning, currently avoids orphaned documents with no owner.
-- Rate limiting fails open if Redis is down, it avoids blocking all traffic during a Redis outage.
-- Rate limiting uses fixed windows, allowing ~2x burst at window boundaries. Auth limiters key by IP, so users behind a shared NAT share one quota.
+- Account deletion cascades owned documents with no collaborator warning, which avoids orphaned documents with no owner.
+- Rate limiting and the JWT blacklist fail open if Redis is down, which avoids blocking all traffic during a Redis outage at the cost of temporarily bypassing limits and logout checks.
+- Already-open WebSocket connections aren't killed immediately on logout. Logged-out tokens are rejected on the next reconnect or token sync (at most ~15 minutes).
+- Server-side WebSocket permission revocation inspects `hocuspocus.documents` in memory, so it applies per Node instance. This is fine for Render's single container. Horizontal scaling would need Redis pub/sub coordination.
+- Rate limiting uses fixed windows, allowing ~2x burst at window boundaries. Auth limiters key by IP, so users behind a shared NAT share one quota. Login also rate-limits per account (`identifier`), which stops rotating-IP brute force but counts email and username separately and lets someone intentionally lock an account for 10 minutes.
 - User lookup by email can reveal whether an account exists. This is inherent to the global collaborator invite search, and the risk is mitigated through rate limiting.
 - If `ENCRYPTION_KEY` is not set, AES-256-GCM encryption for Gemini API keys and the refresh grace cache derives its key from `JWT_SECRET`. Set a dedicated `ENCRYPTION_KEY` in production for proper key separation. Only `enc:v1:`-encrypted Gemini keys are accepted (legacy plaintext values are rejected).
 - Viewer comments save selected text and position snapshots in Postgres rather than mutating Yjs marks, because viewers have read-only WebSocket connections.
-- PDF export runs with a concurrency cap (2 renders at a time) and 15s timeouts to prevent one shared Chromium instance from exhausting memory.
+- PDF export runs with a concurrency cap (2 renders at a time), a 15s queue wait timeout (`503` when busy), and 15s render timeouts to prevent one shared Chromium instance from exhausting memory.
 - Hosted demo: PDF export is disabled and returns `503`, because headless Chromium does not fit in the 512 MB free instance and `Dockerfile.render` leaves it out. DOCX export works, and PDF export works with the local Docker setup. The free backend sleeps after 15 minutes idle, and startup takes roughly a minute because the server runs TypeScript directly with `tsx`.
 
 ## Future Improvements / TODOs
@@ -252,12 +258,15 @@ The relevant files are `client/vercel.json`, `server/Caddyfile`, and `server/Doc
 - Pre-compile server TypeScript (`npm run build` → `node dist/server.js`) in `Dockerfile.render` for faster cold starts.
 - Store Cloudinary `public_id` in the DB instead of parsing it from the avatar URL on cleanup.
 - Use Yjs relative positions so viewer comment highlights anchor cleanly across edits.
+- Enforce max WebSocket connections per document/user and max payload size.
+- Disconnect active WebSocket connections immediately on logout across tabs.
+- Add GitHub Actions CI for tests and client builds.
 - Implement OAuth login flow, allowing users to sign in with Google, GitHub, etc.
 - Add more toolbar buttons, like align left/right, insert table, etc.
 - Add more AI features, like summarization, grammar correction, etc.
 - Add more UI components, like a live chat feature, a file upload feature, etc.
 - Create dark theme toggle, bookmarks, favorites, folders, etc.
-- Add edit/update comment in UI, api exists already.
+- Add edit/update comment in UI, API exists already.
 - Add tooltips to various UI elements like truncating text, toolbar buttons, etc.
 - Add aria labels properly.
 - Add live collaborator role update dropdown.

@@ -24,9 +24,11 @@ import {
 } from "../../editor/extensions/PendingCommentHighlight";
 import { useDocumentMeta } from "../../editor";
 import { logger } from "../../../lib/logger";
+import { useToast } from "../../../hooks/useToast";
 
 export function DocumentPage() {
   const navigate = useNavigate();
+  const toast = useToast();
   const [zoom, setZoom] = useState(100);
   const [showSettings, setShowSettings] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
@@ -119,27 +121,29 @@ export function DocumentPage() {
 
   const displayTitle = liveTitle ?? document?.title ?? "";
 
-  const debouncedSaveTitle = useDebouncedCallback(async (newTitle: string) => {
-    if (!id) {
-      return;
-    }
+  const debouncedSaveTitle = useDebouncedCallback(
+    async (docId: string, newTitle: string) => {
+      const titleToSave = newTitle.trim() || "Untitled";
 
-    const titleToSave = newTitle.trim() || "Untitled";
-
-    try {
-      await documentService.updateDocumentTitle(id, { title: titleToSave });
-    } catch (err) {
-      logger.error({ err, id }, "Failed to save document title");
-    }
-  }, 2000);
+      try {
+        await documentService.updateDocumentTitle(docId, {
+          title: titleToSave,
+        });
+      } catch (err) {
+        logger.error({ err, id: docId }, "Failed to save document title");
+        toast("Failed to save document title", "error");
+      }
+    },
+    2000,
+  );
 
   const handleTitleChange = (newTitle: string) => {
-    if (!document || !canSave) {
+    if (!document || !canSave || !id) {
       return;
     }
 
     setLiveTitle(newTitle);
-    debouncedSaveTitle(newTitle);
+    debouncedSaveTitle(id, newTitle);
   };
 
   const handleOpenComments = () => {

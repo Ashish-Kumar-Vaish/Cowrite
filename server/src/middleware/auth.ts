@@ -10,6 +10,28 @@ export interface AuthRequest extends Request {
   token?: string;
 }
 
+export async function verifyAccessToken(token: string) {
+  let isBlacklisted: string | null = null;
+
+  try {
+    // If Redis is down bypass the blacklist check and allow the token to be verified.
+    if (redis.status === "ready") {
+      isBlacklisted = await redis.get(`blacklist:${token}`);
+    }
+  } catch (redisError) {
+    logger.warn(
+      { err: redisError },
+      "Redis is down! Bypassing blacklist check.",
+    );
+  }
+
+  if (isBlacklisted) {
+    throw new UnauthorizedError("Token has been invalidated");
+  }
+
+  return verifyToken(token);
+}
+
 export async function authenticate(
   req: AuthRequest,
   res: Response,
@@ -28,30 +50,16 @@ export async function authenticate(
       return next(new UnauthorizedError("Invalid token"));
     }
 
-    let isBlacklisted = null;
-
-    try {
-      // If Redis is down bypass the blacklist check and allow the token to be verified.
-      if (redis.status === "ready") {
-        isBlacklisted = await redis.get(`blacklist:${token}`);
-      }
-    } catch (redisError) {
-      logger.warn(
-        { err: redisError },
-        "Redis is down! Bypassing blacklist check.",
-      );
-    }
-
-    if (isBlacklisted) {
-      return next(new UnauthorizedError("Token has been invalidated"));
-    }
-
-    const payload = verifyToken(token);
+    const payload = await verifyAccessToken(token);
     req.userId = payload.id;
     req.token = token;
 
     next();
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return next(error);
+    }
+
     next(new UnauthorizedError("Invalid or expired token"));
   }
 }
@@ -68,24 +76,7 @@ export async function optionalAuthenticate(
   }
 
   try {
-    let isBlacklisted = null;
-
-    try {
-      if (redis.status === "ready") {
-        isBlacklisted = await redis.get(`blacklist:${token}`);
-      }
-    } catch (redisError) {
-      logger.warn(
-        { err: redisError },
-        "Redis is down! Bypassing blacklist check in optional auth.",
-      );
-    }
-
-    if (isBlacklisted) {
-      throw new Error("Token has been invalidated");
-    }
-
-    const payload = verifyToken(token);
+    const payload = await verifyAccessToken(token);
     req.userId = payload.id;
 
     next();

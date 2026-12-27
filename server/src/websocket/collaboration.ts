@@ -1,7 +1,6 @@
 import { Server } from "@hocuspocus/server";
 import * as Y from "yjs";
 import { prisma } from "../config/db.js";
-import { verifyToken } from "../config/jwt.js";
 import type {
   onAuthenticatePayload,
   onLoadDocumentPayload,
@@ -12,6 +11,7 @@ import { env } from "../config/env.js";
 import { getRedisConnectionOptions } from "../config/redis.js";
 import { getChangeSummary } from "../utils/document.utils.js";
 import { logger } from "../config/logger.js";
+import { verifyAccessToken } from "../middleware/auth.js";
 
 const TWO_MINUTES = 2 * 60 * 1000;
 
@@ -82,7 +82,7 @@ export const collaborationServer = new Server({
 
     let payload;
     try {
-      payload = verifyToken(token);
+      payload = await verifyAccessToken(token);
     } catch (error) {
       logger.warn(
         { err: error, documentName },
@@ -154,7 +154,7 @@ export const collaborationServer = new Server({
     let payload;
 
     try {
-      payload = verifyToken(token);
+      payload = await verifyAccessToken(token);
     } catch (error) {
       logger.warn(
         { err: error, documentName },
@@ -304,6 +304,58 @@ export const collaborationServer = new Server({
   },
 });
 
+async function syncDocumentConnections(documentId: string) {
+  try {
+    const liveDoc = collaborationServer.hocuspocus?.documents.get(documentId);
+
+    if (!liveDoc || liveDoc.connections.size === 0) {
+      return;
+    }
+
+    const document = await prisma.document.findUnique({
+      where: { id: documentId },
+      select: AUTH_DOCUMENT_SELECT,
+    });
+
+    for (const connection of liveDoc.connections.keys()) {
+      const connUserId = (connection.context as { userId?: string } | undefined)
+        ?.userId;
+
+      if (!document) {
+        connection.close({ code: 4404, reason: "Document not found" });
+        continue;
+      }
+
+      if (!connUserId || connUserId === "anonymous") {
+        if (!document.isPublic) {
+          connection.close({ code: 4403, reason: "Access denied" });
+        } else {
+          connection.readOnly = true;
+        }
+
+        continue;
+      }
+
+      const isOwner = document.ownerId === connUserId;
+      const collaborator = document.collaborators.find(
+        (c) => c.userId === connUserId,
+      );
+
+      if (!document.isPublic && !isOwner && !collaborator) {
+        connection.close({ code: 4403, reason: "Access denied" });
+        continue;
+      }
+
+      connection.readOnly = !isOwner && collaborator?.role !== "EDITOR";
+    }
+  } catch (error) {
+    logger.error(
+      { err: error, documentId },
+      "Failed to sync live WebSocket connection permissions",
+    );
+  }
+}
+
 async function bumpMetaCounter(
   documentId: string,
   key: "permissionsVersion" | "commentsVersion",
@@ -338,6 +390,7 @@ async function bumpMetaCounter(
 }
 
 export async function notifyPermissionsChanged(documentId: string) {
+  await syncDocumentConnections(documentId);
   await bumpMetaCounter(documentId, "permissionsVersion");
 }
 
