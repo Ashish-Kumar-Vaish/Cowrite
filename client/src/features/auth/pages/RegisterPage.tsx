@@ -85,7 +85,11 @@ export function RegisterPage() {
           Create an account & start collaborating today
         </h1>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4 mb-4">
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          className="flex flex-col gap-4 mb-4"
+        >
           <div className="flex flex-col gap-1">
             <label className="font-bold text-sm">Name</label>
 
@@ -152,12 +156,12 @@ export function RegisterPage() {
             />
           </div>
 
+          {error && <ErrorMessage message={error} />}
+
           <Button className="btn-primary mt-2" type="submit" disabled={loading}>
             {loading ? "Creating account..." : "Create account"}
           </Button>
         </form>
-
-        {error && <ErrorMessage message={error} />}
 
         <p className="mt-4 text-sm font-medium">
           Already have an account?{" "}

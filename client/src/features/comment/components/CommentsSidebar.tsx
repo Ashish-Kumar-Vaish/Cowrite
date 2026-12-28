@@ -187,6 +187,11 @@ export function CommentsSidebar({
       }
 
       clearPendingCommentRange(editor);
+
+      if (!editor.isDestroyed) {
+        editor.commands.setTextSelection(editor.state.selection.to);
+      }
+
       setComments((prev) =>
         prev.some((c) => c.id === comment.id)
           ? prev
