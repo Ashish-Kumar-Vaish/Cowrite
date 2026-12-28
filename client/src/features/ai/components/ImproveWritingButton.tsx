@@ -47,7 +47,7 @@ function textToInlineNodes(text: string): InlineNode[] {
 }
 
 function textToParagraphNodes(text: string) {
-  const blocks = text.split(/\r?\n{2,}/);
+  const blocks = text.trim().split(/\r?\n{2,}/);
 
   return blocks.map((block) => {
     const content = textToInlineNodes(block);
