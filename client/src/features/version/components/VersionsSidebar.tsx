@@ -57,6 +57,7 @@ export function VersionsSidebar({
   onRestore,
 }: VersionsSidebarProps) {
   const { versions, loading, error, refetch } = useVersions(documentId, true);
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -76,6 +77,7 @@ export function VersionsSidebar({
       return;
     }
 
+    setConfirmRestoreId(null);
     setRestoring(version.id);
     setActionError(null);
 
@@ -101,6 +103,53 @@ export function VersionsSidebar({
     } finally {
       setDeleting(null);
     }
+  };
+
+  const renderActions = (version: Version) => {
+    if (confirmRestoreId === version.id) {
+      return (
+        <div className="flex gap-2">
+          <Button
+            className="btn-primary text-xs flex-1"
+            onClick={() => handleRestore(version)}
+            disabled={restoring !== null}
+          >
+            Confirm
+          </Button>
+
+          <Button
+            className="btn-secondary text-xs flex-1"
+            onClick={() => setConfirmRestoreId(null)}
+            disabled={restoring !== null}
+          >
+            Cancel
+          </Button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex gap-2">
+        <Button
+          className="btn-secondary text-xs flex-1"
+          onClick={() => setConfirmRestoreId(version.id)}
+          disabled={restoring !== null}
+        >
+          <RotateCcw size={13} />
+          {restoring === version.id ? "Restoring..." : "Restore"}
+        </Button>
+
+        {isOwner && (
+          <Button
+            className="btn-red"
+            onClick={() => handleDelete(version.id)}
+            disabled={deleting !== null || restoring !== null}
+          >
+            <Trash2 size={13} />
+          </Button>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -216,28 +265,7 @@ export function VersionsSidebar({
                       </p>
                     </div>
 
-                    <div className="flex gap-2 ml-7">
-                      <Button
-                        className="btn-secondary text-xs flex-1"
-                        onClick={() => handleRestore(mainVersion)}
-                        disabled={restoring !== null}
-                      >
-                        <RotateCcw size={13} />
-                        {restoring === mainVersion.id
-                          ? "Restoring..."
-                          : "Restore"}
-                      </Button>
-
-                      {isOwner && (
-                        <Button
-                          className="btn-red"
-                          onClick={() => handleDelete(mainVersion.id)}
-                          disabled={deleting !== null || restoring !== null}
-                        >
-                          <Trash2 size={13} />
-                        </Button>
-                      )}
-                    </div>
+                    <div className="ml-7">{renderActions(mainVersion)}</div>
                   </div>
 
                   {/* Sub Versions */}
@@ -279,26 +307,7 @@ export function VersionsSidebar({
                           </p>
                         </div>
 
-                        <div className="flex gap-2">
-                          <Button
-                            className="btn-secondary text-xs flex-1"
-                            onClick={() => handleRestore(sub)}
-                            disabled={restoring !== null}
-                          >
-                            <RotateCcw size={13} />
-                            {restoring === sub.id ? "Restoring..." : "Restore"}
-                          </Button>
-
-                          {isOwner && (
-                            <Button
-                              className="btn-red"
-                              onClick={() => handleDelete(sub.id)}
-                              disabled={deleting !== null || restoring !== null}
-                            >
-                              <Trash2 size={13} />
-                            </Button>
-                          )}
-                        </div>
+                        {renderActions(sub)}
                       </div>
                     ))}
                 </div>

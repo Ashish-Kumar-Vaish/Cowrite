@@ -90,6 +90,8 @@ export const versionService = {
 
     // Current DB title stays untouched; only the document body is restored.
     const currentTitle = version.document.title;
+    let effectiveTitle = currentTitle;
+    let previousContent = version.document.content;
     let restoredContent = "";
 
     try {
@@ -107,11 +109,22 @@ export const versionService = {
             );
 
           await connection.transact((liveDoc) => {
+            // Snapshot the current live state before overwriting so recent edits aren't lost.
+            previousContent = Buffer.from(
+              Y.encodeStateAsUpdate(liveDoc),
+            ).toString("base64");
+
             const meta = liveDoc.getMap<string | number>("meta");
+            const liveTitle = meta.get("title");
 
             replaceFragmentContent(liveDoc, incomingYdoc);
-            // Keep existing permissionsVersion / commentsVersion untouched
-            meta.set("title", currentTitle);
+
+            // Preserve a fresher live Yjs rename instead of rolling it back to a stale DB title.
+            if (typeof liveTitle === "string" && liveTitle.trim().length > 0) {
+              effectiveTitle = liveTitle;
+            } else {
+              meta.set("title", currentTitle);
+            }
 
             restoredContent = Buffer.from(
               Y.encodeStateAsUpdate(liveDoc),
@@ -154,6 +167,10 @@ export const versionService = {
       incomingYdoc.destroy();
     }
 
+    const now = Date.now();
+    const shouldSavePreRestore =
+      Boolean(previousContent) && previousContent !== restoredContent;
+
     const [restoredDocument] = await prisma.$transaction([
       prisma.document.update({
         where: { id: documentId },
@@ -161,13 +178,28 @@ export const versionService = {
           content: restoredContent,
         },
       }),
+      ...(shouldSavePreRestore
+        ? [
+            prisma.documentVersion.create({
+              data: {
+                documentId,
+                authorId: userId,
+                title: effectiveTitle,
+                content: previousContent,
+                changeSummary: "Saved automatically before restore",
+                createdAt: new Date(now - 1),
+              },
+            }),
+          ]
+        : []),
       prisma.documentVersion.create({
         data: {
           documentId,
           authorId: userId,
-          title: currentTitle,
+          title: effectiveTitle,
           content: restoredContent,
           changeSummary: `Restored from version (${dateStr})`,
+          createdAt: new Date(now),
         },
       }),
     ]);

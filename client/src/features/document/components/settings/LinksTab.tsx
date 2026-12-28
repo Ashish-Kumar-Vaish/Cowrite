@@ -46,10 +46,14 @@ export function LinksTab({ document }: LinksTabProps) {
     setError(null);
 
     try {
+      const expiresAtIso = expiresAt
+        ? new Date(expiresAt).toISOString()
+        : undefined;
+
       const link = await sharedLinkService.createSharedLink(
         document.id,
         role,
-        expiresAt || undefined,
+        expiresAtIso,
       );
 
       setLinks((prev) => [link, ...prev]);

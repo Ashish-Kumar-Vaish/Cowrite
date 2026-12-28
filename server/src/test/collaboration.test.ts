@@ -443,6 +443,13 @@ describe("Collaboration WebSocket auth & permissions", () => {
         connections: new Map([[fakeConnection, { clients: new Set() }]]),
       };
 
+      const directSpy = vi
+        .spyOn(collaborationServer.hocuspocus, "openDirectConnection")
+        .mockResolvedValueOnce({
+          transact: vi.fn().mockResolvedValue(undefined),
+          disconnect: vi.fn().mockResolvedValue(undefined),
+        } as never);
+
       const docs = collaborationServer.hocuspocus.documents;
       const hadDoc = docs.has(privateDocId);
       const prevDoc = docs.get(privateDocId);
@@ -455,6 +462,7 @@ describe("Collaboration WebSocket auth & permissions", () => {
           reason: "Access denied",
         });
       } finally {
+        directSpy.mockRestore();
         if (hadDoc && prevDoc) {
           docs.set(privateDocId, prevDoc);
         } else {
@@ -474,6 +482,13 @@ describe("Collaboration WebSocket auth & permissions", () => {
         connections: new Map([[fakeConnection, { clients: new Set() }]]),
       };
 
+      const directSpy = vi
+        .spyOn(collaborationServer.hocuspocus, "openDirectConnection")
+        .mockResolvedValueOnce({
+          transact: vi.fn().mockResolvedValue(undefined),
+          disconnect: vi.fn().mockResolvedValue(undefined),
+        } as never);
+
       const docs = collaborationServer.hocuspocus.documents;
       const hadDoc = docs.has(publicDocId);
       const prevDoc = docs.get(publicDocId);
@@ -484,6 +499,7 @@ describe("Collaboration WebSocket auth & permissions", () => {
         expect(close).not.toHaveBeenCalled();
         expect(fakeConnection.readOnly).toBe(true);
       } finally {
+        directSpy.mockRestore();
         if (hadDoc && prevDoc) {
           docs.set(publicDocId, prevDoc);
         } else {

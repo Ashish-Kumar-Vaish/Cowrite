@@ -2,6 +2,7 @@ import { Mark, mergeAttributes } from "@tiptap/core";
 
 export const CommentMark = Mark.create({
   name: "comment",
+  excludes: "",
 
   addAttributes() {
     return {

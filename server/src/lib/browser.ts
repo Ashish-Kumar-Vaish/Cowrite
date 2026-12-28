@@ -10,6 +10,13 @@ export function getBrowser(): Promise<Browser> {
         headless: true,
         args: ["--no-sandbox", "--disable-dev-shm-usage"],
       })
+      .then((browser) => {
+        browser.on("disconnected", () => {
+          browserPromise = null;
+        });
+
+        return browser;
+      })
       .catch((error) => {
         browserPromise = null;
 
