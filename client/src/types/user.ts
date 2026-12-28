@@ -13,4 +13,4 @@ export interface AuthUser extends BaseUser {
 }
 
 // Might have different fields in the future
-export interface PublicUser extends BaseUser {}
+export type PublicUser = BaseUser;

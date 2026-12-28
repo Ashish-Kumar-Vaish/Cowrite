@@ -128,12 +128,14 @@ export function CommentHoverCard({
     >
       <div className="flex items-center gap-2 mb-1">
         <Avatar
-          name={hoverTarget.comment.author.name}
-          avatar={hoverTarget.comment.author.avatar}
+          name={hoverTarget.comment.author?.name ?? "Deleted user"}
+          avatar={hoverTarget.comment.author?.avatar ?? null}
           className="w-5 h-5 shrink-0"
         />
 
-        <p className="text-xs font-black">{hoverTarget.comment.author.name}</p>
+        <p className="text-xs font-black">
+          {hoverTarget.comment.author?.name ?? "Deleted user"}
+        </p>
       </div>
 
       <p

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import type { Editor } from "@tiptap/react";
+import { useEditorState, type Editor } from "@tiptap/react";
 import { aiService } from "../ai.service";
+import { getImproveBlockReason } from "../improveGuard";
 import { Button } from "../../../components/ui/Button";
 import { useToast } from "../../../hooks/useToast";
 import { getErrorMessage } from "../../../utils/getErrorMessage";
@@ -60,6 +61,18 @@ function textToParagraphNodes(text: string) {
 export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
   const { user } = useAuth();
   const toast = useToast();
+  const selection = useEditorState({
+    editor,
+    selector: ({ editor }) => {
+      const empty = !editor || editor.state.selection.empty;
+      return {
+        empty,
+        blockReason: empty ? null : getImproveBlockReason(editor.state),
+      };
+    },
+  });
+  const empty = selection?.empty ?? true;
+  const blockReason = selection?.blockReason ?? null;
 
   const [loading, setLoading] = useState(false);
   const [showKeyModal, setShowKeyModal] = useState(false);
@@ -78,8 +91,15 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
     }
 
     const { from, to, $from, $to } = editor.state.selection;
-    const isMultiBlock = !$from.sameParent($to);
-    const selectedText = editor.state.doc.textBetween(from, to, "\n\n");
+    const isMultiBlock = !($from.sameParent($to) && $from.parent.isTextblock);
+
+    const reason = getImproveBlockReason(editor.state);
+    if (reason) {
+      toast(reason, "error");
+      return;
+    }
+
+    const selectedText = editor.state.doc.textBetween(from, to, "\n\n", "\n");
 
     if (!selectedText.trim()) {
       return;
@@ -94,6 +114,13 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
     const pos = { from, to, insertPos: from };
     let hasDeletedOriginal = false;
     let bufferedText = "";
+    let stale = false;
+
+    // Collaborators can edit the selection while the request is running
+    const selectionChanged = () =>
+      editor.state.doc.textBetween(pos.from, pos.to, "\n\n", "\n") !==
+        selectedText ||
+      getImproveBlockReason(editor.state, pos.from, pos.to) !== null;
 
     const handleTransaction = ({
       transaction,
@@ -140,6 +167,11 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
             return;
           }
 
+          if (stale || (!hasDeletedOriginal && selectionChanged())) {
+            stale = true;
+            return;
+          }
+
           if (!hasDeletedOriginal) {
             editor
               .chain()
@@ -158,7 +190,12 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
         },
         () => {
           if (!controller.signal.aborted && !editor.isDestroyed) {
-            if (isMultiBlock) {
+            if (stale || (isMultiBlock && selectionChanged())) {
+              toast(
+                "Selection changed while improving, nothing applied",
+                "error",
+              );
+            } else if (isMultiBlock) {
               if (bufferedText.trim().length > 0) {
                 const paragraphs = textToParagraphNodes(bufferedText);
 
@@ -230,11 +267,11 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
       <Button
         className={cn(
           "btn-violet",
-          loading || editor?.state.selection.empty ? "cursor-not-allowed" : "",
+          loading || empty || blockReason ? "cursor-not-allowed" : "",
         )}
         onClick={handleClick}
-        disabled={loading || editor?.state.selection.empty}
-        title="Improve selected text with AI"
+        disabled={loading || empty || !!blockReason}
+        title={blockReason ?? "Improve selected text with AI"}
       >
         {loading ? (
           <>

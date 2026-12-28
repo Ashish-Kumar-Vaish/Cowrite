@@ -25,11 +25,7 @@ export function RequestsTab({ document, onRefetch }: RequestsTabProps) {
     Record<string, "EDITOR" | "VIEWER">
   >({});
 
-  useEffect(() => {
-    fetchPendingRequests();
-  }, [document.id]);
-
-  const fetchPendingRequests = async () => {
+  async function fetchPendingRequests() {
     setLoading(true);
     setError(null);
 
@@ -41,7 +37,11 @@ export function RequestsTab({ document, onRefetch }: RequestsTabProps) {
     } finally {
       setLoading(false);
     }
-  };
+  }
+
+  useEffect(() => {
+    fetchPendingRequests();
+  }, [document.id]);
 
   const handleApprove = async (requestId: string) => {
     setError(null);

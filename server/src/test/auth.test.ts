@@ -599,4 +599,50 @@ describe("Auth", () => {
       expect(postReuseRes.status).toBe(401);
     });
   });
+
+  describe("cleanupExpiredRefreshTokens", () => {
+    it("keeps old revoked tokens until they expire", async () => {
+      const user = await prisma.user.create({
+        data: {
+          name: "Cleanup User",
+          username: "cleanupuser",
+          email: "cleanup@example.com",
+          password: "hashed-password",
+        },
+      });
+      const day = 24 * 60 * 60 * 1000;
+      const base = {
+        userId: user.id,
+        familyId: "cleanup-family",
+        familyCreatedAt: new Date(),
+      };
+
+      try {
+        await prisma.refreshToken.createMany({
+          data: [
+            {
+              ...base,
+              tokenHash: "cleanup-revoked",
+              revokedAt: new Date(Date.now() - 8 * day),
+              expiresAt: new Date(Date.now() + 20 * day),
+            },
+            {
+              ...base,
+              tokenHash: "cleanup-expired",
+              expiresAt: new Date(Date.now() - day),
+            },
+          ],
+        });
+
+        await authService.cleanupExpiredRefreshTokens();
+
+        const left = await prisma.refreshToken.findMany({
+          where: { userId: user.id },
+        });
+        expect(left.map((t) => t.tokenHash)).toEqual(["cleanup-revoked"]);
+      } finally {
+        await prisma.user.delete({ where: { id: user.id } });
+      }
+    });
+  });
 });

@@ -518,3 +518,50 @@ describe("Comments", () => {
     });
   });
 });
+
+describe("Comments of deleted users", () => {
+  it("keeps the comment and other people's replies", async () => {
+    const make = (username: string) =>
+      prisma.user.create({
+        data: {
+          name: username,
+          username,
+          email: `${username}@example.com`,
+          password: "hashed-password",
+        },
+      });
+    const owner = await make("keepowner");
+    const leaver = await make("keepleaver");
+
+    try {
+      const doc = await prisma.document.create({
+        data: { title: "Keep replies", ownerId: owner.id },
+      });
+      const parent = await prisma.comment.create({
+        data: { content: "parent", documentId: doc.id, authorId: leaver.id },
+      });
+      const reply = await prisma.comment.create({
+        data: {
+          content: "reply",
+          documentId: doc.id,
+          authorId: owner.id,
+          parentId: parent.id,
+        },
+      });
+
+      await prisma.user.delete({ where: { id: leaver.id } });
+
+      const kept = await prisma.comment.findUnique({
+        where: { id: parent.id },
+      });
+      expect(kept?.authorId).toBeNull();
+      expect(
+        await prisma.comment.findUnique({ where: { id: reply.id } }),
+      ).not.toBeNull();
+    } finally {
+      await prisma.user.deleteMany({
+        where: { id: { in: [owner.id, leaver.id] } },
+      });
+    }
+  });
+});

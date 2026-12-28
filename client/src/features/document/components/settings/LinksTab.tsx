@@ -23,11 +23,7 @@ export function LinksTab({ document }: LinksTabProps) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchSharedLinks();
-  }, [document.id]);
-
-  const fetchSharedLinks = async () => {
+  async function fetchSharedLinks() {
     setLoading(true);
     setError(null);
 
@@ -39,7 +35,11 @@ export function LinksTab({ document }: LinksTabProps) {
     } finally {
       setLoading(false);
     }
-  };
+  }
+
+  useEffect(() => {
+    fetchSharedLinks();
+  }, [document.id]);
 
   const handleCreate = async () => {
     setCreating(true);

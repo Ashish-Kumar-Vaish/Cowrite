@@ -26,20 +26,7 @@ export function JoinPage() {
   const [joining, setJoining] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (authLoading) {
-      return;
-    }
-
-    if (!user) {
-      navigate(`/login?redirect=${encodeURIComponent(`/join/${token}`)}`);
-      return;
-    }
-
-    fetchLink();
-  }, [token, user, authLoading]);
-
-  const fetchLink = async () => {
+  async function fetchLink() {
     if (!token) {
       return;
     }
@@ -61,7 +48,20 @@ export function JoinPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }
+
+  useEffect(() => {
+    if (authLoading) {
+      return;
+    }
+
+    if (!user) {
+      navigate(`/login?redirect=${encodeURIComponent(`/join/${token}`)}`);
+      return;
+    }
+
+    fetchLink();
+  }, [token, user, authLoading]);
 
   const handleJoin = async () => {
     if (!token) {

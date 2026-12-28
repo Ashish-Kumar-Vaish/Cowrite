@@ -1,16 +1,11 @@
-import { createContext, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AuthUser } from "../../types/user";
+import { AuthContext } from "./AuthContext";
 import { authService } from "./auth.service";
-import type {
-  AuthState,
-  LoginCredentials,
-  RegisterCredentials,
-} from "./auth.types";
+import type { LoginCredentials, RegisterCredentials } from "./auth.types";
 import { storage } from "../../lib/storage";
 import { logger } from "../../lib/logger";
 import { refreshAccessToken } from "../../lib/authSession";
-
-export const AuthContext = createContext<AuthState | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);

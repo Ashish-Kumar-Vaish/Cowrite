@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import supertest from "supertest";
 import * as Y from "yjs";
+import { collaborationServer } from "../websocket/collaboration.js";
 import app from "../app.js";
 import { prisma } from "../config/db.js";
 
@@ -401,6 +402,60 @@ describe("Versions", () => {
         );
       } finally {
         await prisma.document.delete({ where: { id: tempDoc.id } });
+      }
+    });
+
+    it("backs up unsaved edits when restoring an open document", async () => {
+      const doc = await prisma.document.create({
+        data: {
+          title: "Live Restore Doc",
+          ownerId,
+          content: createVersionContent("Live Restore Doc", "Saved body"),
+        },
+      });
+      const oldVersion = await prisma.documentVersion.create({
+        data: {
+          documentId: doc.id,
+          authorId: ownerId,
+          title: "Live Restore Doc",
+          content: createVersionContent("Live Restore Doc", "Older body"),
+        },
+      });
+      const connection =
+        await collaborationServer.hocuspocus.openDirectConnection(doc.id);
+
+      try {
+        await connection.transact((liveDoc) => {
+          const fragment = liveDoc.getXmlFragment("default");
+          const paragraph = new Y.XmlElement("paragraph");
+          paragraph.insert(0, [new Y.XmlText("Unsaved live edit")]);
+          fragment.insert(fragment.length, [paragraph]);
+        });
+
+        const res = await request
+          .put(`/api/version/${oldVersion.id}/restore`)
+          .set("Authorization", `Bearer ${ownerToken}`);
+        expect(res.status).toBe(200);
+
+        let live = "";
+        await connection.transact((liveDoc) => {
+          live = liveDoc.getXmlFragment("default").toString();
+        });
+        expect(live).toContain("Older body");
+        expect(live).not.toContain("Unsaved live edit");
+
+        const backup = await prisma.documentVersion.findFirstOrThrow({
+          where: {
+            documentId: doc.id,
+            changeSummary: "Saved automatically before restore",
+          },
+        });
+        expect(readBodyFromContent(backup.content)).toContain(
+          "Unsaved live edit",
+        );
+      } finally {
+        await connection.disconnect();
+        await prisma.document.delete({ where: { id: doc.id } });
       }
     });
 

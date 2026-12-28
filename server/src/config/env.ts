@@ -31,7 +31,12 @@ const schema = z.object({
   CLOUDINARY_API_SECRET: z.string().min(1),
 });
 
-const parsed = schema.safeParse(process.env);
+const parsed = schema
+  .refine((e) => e.JWT_SECRET !== e.ENCRYPTION_KEY, {
+    path: ["ENCRYPTION_KEY"],
+    message: "ENCRYPTION_KEY must differ from JWT_SECRET",
+  })
+  .safeParse(process.env);
 
 if (!parsed.success) {
   console.error("Invalid environment variables:");

@@ -7,7 +7,12 @@ export interface Comment {
   selectedText: string | null;
   fromPos: number | null;
   toPos: number | null;
-  author: { id: string; name: string; username: string; avatar: string };
+  author: {
+    id: string;
+    name: string;
+    username: string;
+    avatar: string | null;
+  } | null;
   replies: Comment[];
   parentId: string | null;
 }

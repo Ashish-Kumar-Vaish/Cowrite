@@ -380,15 +380,15 @@ export function CommentsSidebar({
                   >
                     <div className="flex items-start gap-2">
                       <Avatar
-                        name={comment.author.name}
-                        avatar={comment.author.avatar}
+                        name={comment.author?.name ?? "Deleted user"}
+                        avatar={comment.author?.avatar ?? null}
                         className="w-6 h-6 shrink-0"
                       />
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-1">
                           <p className="text-xs font-black leading-tight">
-                            {comment.author.name}
+                            {comment.author?.name ?? "Deleted user"}
                           </p>
 
                           <p className="text-xs text-black/30">
@@ -450,7 +450,8 @@ export function CommentsSidebar({
                         </button>
                       )}
 
-                      {(user?.id === comment.author.id || isOwner) && (
+                      {((!!user && user.id === comment.author?.id) ||
+                        isOwner) && (
                         <button
                           className="flex items-center gap-1 text-xs font-black 
                           text-black/40 hover:text-red-500 transition-colors ml-auto"
@@ -535,15 +536,15 @@ export function CommentsSidebar({
                                 className="flex items-start gap-2"
                               >
                                 <Avatar
-                                  name={reply.author.name}
-                                  avatar={reply.author.avatar}
+                                  name={reply.author?.name ?? "Deleted user"}
+                                  avatar={reply.author?.avatar ?? null}
                                   className="w-5 h-5 shrink-0"
                                 />
 
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center justify-between gap-1">
                                     <p className="text-xs font-black">
-                                      {reply.author.name}
+                                      {reply.author?.name ?? "Deleted user"}
                                     </p>
 
                                     <p className="text-xs text-black/30">
@@ -560,7 +561,8 @@ export function CommentsSidebar({
                                   />
                                 </div>
 
-                                {(user?.id === reply.author.id || isOwner) && (
+                                {((!!user && user.id === reply.author?.id) ||
+                                  isOwner) && (
                                   <button
                                     className="text-black/40 hover:text-red-500 
                                     transition-colors shrink-0 ml-2 mt-0.5"
