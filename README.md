@@ -159,25 +159,25 @@ Expect 50-client concurrent merges to be noticeably slower (~2-3 ops/sec, hundre
 
 ### Server
 
-| Variable                    | Description                                             |
-| --------------------------- | ------------------------------------------------------- |
-| `PORT`                      | HTTP API port                                           |
-| `WS_PORT`                   | WebSocket collaboration port                            |
-| `DATABASE_URL`              | PostgreSQL connection string                            |
-| `REDIS_HOST`                | Redis host                                              |
-| `REDIS_PORT`                | Redis port                                              |
-| `REDIS_PASSWORD`            | Redis password (optional)                               |
-| `REDIS_URL`                 | Full Redis URL (optional)                               |
-| `REDIS_TLS`                 | `"true"`/`"false"` for Redis TLS (optional)             |
-| `JWT_SECRET`                | Min 32 characters                                       |
-| `ENCRYPTION_KEY`            | AES-256-GCM secret (optional, falls back to JWT_SECRET) |
-| `ACCESS_TOKEN_EXPIRES_IN`   | Access token expiry (15m)                               |
-| `REFRESH_TOKEN_TTL_DAYS`    | Sliding refresh token lifetime in days (30)             |
-| `ABSOLUTE_SESSION_TTL_DAYS` | Max absolute session lifetime in days (90)              |
-| `FRONTEND_URL`              | Client URL for CORS and CSRF origin checks              |
-| `CLOUDINARY_CLOUD_NAME`     | Cloudinary cloud name                                   |
-| `CLOUDINARY_API_KEY`        | Cloudinary API key                                      |
-| `CLOUDINARY_API_SECRET`     | Cloudinary API secret                                   |
+| Variable                    | Description                                 |
+| --------------------------- | ------------------------------------------- |
+| `PORT`                      | HTTP API port                               |
+| `WS_PORT`                   | WebSocket collaboration port                |
+| `DATABASE_URL`              | PostgreSQL connection string                |
+| `REDIS_HOST`                | Redis host                                  |
+| `REDIS_PORT`                | Redis port                                  |
+| `REDIS_PASSWORD`            | Redis password (optional)                   |
+| `REDIS_URL`                 | Full Redis URL (optional)                   |
+| `REDIS_TLS`                 | `"true"`/`"false"` for Redis TLS (optional) |
+| `JWT_SECRET`                | Min 32 characters                           |
+| `ENCRYPTION_KEY`            | Min 32 characters, AES-256-GCM secret       |
+| `ACCESS_TOKEN_EXPIRES_IN`   | Access token expiry (15m)                   |
+| `REFRESH_TOKEN_TTL_DAYS`    | Sliding refresh token lifetime in days (30) |
+| `ABSOLUTE_SESSION_TTL_DAYS` | Max absolute session lifetime in days (90)  |
+| `FRONTEND_URL`              | Client URL for CORS and CSRF origin checks  |
+| `CLOUDINARY_CLOUD_NAME`     | Cloudinary cloud name                       |
+| `CLOUDINARY_API_KEY`        | Cloudinary API key                          |
+| `CLOUDINARY_API_SECRET`     | Cloudinary API secret                       |
 
 ### Client
 
@@ -246,7 +246,7 @@ The relevant files are `client/vercel.json`, `server/Caddyfile`, and `server/Doc
 - Server-side WebSocket permission revocation inspects `hocuspocus.documents` in memory, so it applies per Node instance. This is fine for Render's single container. Horizontal scaling would need Redis pub/sub coordination.
 - Rate limiting uses fixed windows, allowing ~2x burst at window boundaries. Auth limiters key by IP, so users behind a shared NAT share one quota. Login also rate-limits per account (`identifier`), which stops rotating-IP brute force but counts email and username separately and lets someone intentionally lock an account for 10 minutes.
 - User lookup by email can reveal whether an account exists. This is inherent to the global collaborator invite search, and the risk is mitigated through rate limiting.
-- If `ENCRYPTION_KEY` is not set, AES-256-GCM encryption for Gemini API keys and the refresh grace cache derives its key from `JWT_SECRET`. Set a dedicated `ENCRYPTION_KEY` in production for proper key separation. Only `enc:v1:`-encrypted Gemini keys are accepted (legacy plaintext values are rejected).
+- Only `enc:v1:`-encrypted Gemini keys are accepted (legacy plaintext values are rejected). Rotating `ENCRYPTION_KEY` makes existing encrypted keys unreadable until re-saved in Settings.
 - Viewer comments save selected text and position snapshots in Postgres rather than mutating Yjs marks, because viewers have read-only WebSocket connections.
 - PDF export runs with a concurrency cap (2 renders at a time), a 15s queue wait timeout (`503` when busy), and 15s render timeouts to prevent one shared Chromium instance from exhausting memory.
 - Hosted demo: PDF export is disabled and returns `503`, because headless Chromium does not fit in the 512 MB free instance and `Dockerfile.render` leaves it out. DOCX export works, and PDF export works with the local Docker setup. The free backend sleeps after 15 minutes idle, and startup takes roughly a minute because the server runs TypeScript directly with `tsx`.

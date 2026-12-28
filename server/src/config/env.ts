@@ -21,7 +21,7 @@ const schema = z.object({
     .transform((v) => (v === undefined ? undefined : v === "true")),
 
   JWT_SECRET: z.string().min(32),
-  ENCRYPTION_KEY: z.string().min(32).optional(),
+  ENCRYPTION_KEY: z.string().min(32),
   ACCESS_TOKEN_EXPIRES_IN: z.string().default("15m"),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
   ABSOLUTE_SESSION_TTL_DAYS: z.coerce.number().default(90),

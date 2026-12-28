@@ -5,10 +5,7 @@ const ALGORITHM = "aes-256-gcm";
 const PREFIX = "enc:v1:";
 const IV_LENGTH = 12;
 
-const KEY = crypto
-  .createHash("sha256")
-  .update(env.ENCRYPTION_KEY ?? env.JWT_SECRET)
-  .digest();
+const KEY = crypto.createHash("sha256").update(env.ENCRYPTION_KEY).digest();
 
 export function encryptSecret(plaintext: string): string {
   const iv = crypto.randomBytes(IV_LENGTH);

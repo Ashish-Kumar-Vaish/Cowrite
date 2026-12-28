@@ -12,6 +12,7 @@ import { getRedisConnectionOptions } from "../config/redis.js";
 import { getChangeSummary } from "../utils/document.utils.js";
 import { logger } from "../config/logger.js";
 import { verifyAccessToken } from "../middleware/auth.js";
+import { resolveAccess } from "../utils/access.utils.js";
 
 const TWO_MINUTES = 2 * 60 * 1000;
 
@@ -77,6 +78,7 @@ export const collaborationServer = new Server({
 
       // If the document is public allow anonymous access with read only
       connectionConfig.readOnly = true;
+
       return { userId: "anonymous" };
     }
 
@@ -93,13 +95,9 @@ export const collaborationServer = new Server({
     }
 
     const userId = payload.id;
-    const isOwner = document.ownerId === userId;
-    const collaborator = document.collaborators.find(
-      (c) => c.userId === userId,
-    );
-    const isCollaborator = !!collaborator;
+    const { canRead, canWrite } = resolveAccess(document, userId);
 
-    if (!document.isPublic && !isOwner && !isCollaborator) {
+    if (!canRead) {
       logger.warn(
         { documentName, userId },
         "Hocuspocus auth failed: access denied",
@@ -108,9 +106,7 @@ export const collaborationServer = new Server({
       throw new Error("Access denied");
     }
 
-    // Only the OWNER and EDITOR can write, outsiders and
-    // removed collaborators on public documents are read-only.
-    connectionConfig.readOnly = !isOwner && collaborator?.role !== "EDITOR";
+    connectionConfig.readOnly = !canWrite;
 
     logger.info({ documentName, userId }, "Hocuspocus auth succeeded");
 
@@ -165,13 +161,9 @@ export const collaborationServer = new Server({
     }
 
     const userId = payload.id;
-    const isOwner = document.ownerId === userId;
-    const collaborator = document.collaborators.find(
-      (c) => c.userId === userId,
-    );
-    const isCollaborator = !!collaborator;
+    const { canRead, canWrite } = resolveAccess(document, userId);
 
-    if (!document.isPublic && !isOwner && !isCollaborator) {
+    if (!canRead) {
       logger.warn(
         { documentName, userId },
         "Hocuspocus token sync failed: access denied",
@@ -182,7 +174,7 @@ export const collaborationServer = new Server({
 
     // Recalculate permissions as well as expiry so role changes and
     // removals on public docs take effect immediately.
-    connection.readOnly = !isOwner && collaborator?.role !== "EDITOR";
+    connection.readOnly = !canWrite;
 
     return {
       userId,
@@ -318,35 +310,24 @@ async function syncDocumentConnections(documentId: string) {
     });
 
     for (const connection of liveDoc.connections.keys()) {
+      if (!document) {
+        connection.close({ code: 4404, reason: "Document not found" });
+
+        continue;
+      }
+
       const connUserId = (connection.context as { userId?: string } | undefined)
         ?.userId;
 
-      if (!document) {
-        connection.close({ code: 4404, reason: "Document not found" });
-        continue;
-      }
+      const { canRead, canWrite } = resolveAccess(document, connUserId);
 
-      if (!connUserId || connUserId === "anonymous") {
-        if (!document.isPublic) {
-          connection.close({ code: 4403, reason: "Access denied" });
-        } else {
-          connection.readOnly = true;
-        }
-
-        continue;
-      }
-
-      const isOwner = document.ownerId === connUserId;
-      const collaborator = document.collaborators.find(
-        (c) => c.userId === connUserId,
-      );
-
-      if (!document.isPublic && !isOwner && !collaborator) {
+      if (!canRead) {
         connection.close({ code: 4403, reason: "Access denied" });
+
         continue;
       }
 
-      connection.readOnly = !isOwner && collaborator?.role !== "EDITOR";
+      connection.readOnly = !canWrite;
     }
   } catch (error) {
     logger.error(

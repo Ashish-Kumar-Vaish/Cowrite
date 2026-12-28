@@ -22,9 +22,6 @@ export function Select({ value, onChange, options, className }: SelectProps) {
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      // Close the dropdown if the click is outside of the component
-      // e.target is the DOM element that was clicked
-      // contains() checks whether the clicked element is inside the element referenced by ref
       if (ref.current && !ref.current.contains(e.target as Node)) {
         setOpen(false);
       }

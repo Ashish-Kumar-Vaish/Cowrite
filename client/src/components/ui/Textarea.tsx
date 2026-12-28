@@ -16,7 +16,6 @@ export function Textarea({ className, onInput, ...props }: TextareaProps) {
   }, []);
 
   const handleInput = (e: React.InputEvent<HTMLTextAreaElement>) => {
-    // e.currentTarget is the textarea that triggered the input event
     const el = e.currentTarget;
 
     // Auto resets the height so the textarea can shrink

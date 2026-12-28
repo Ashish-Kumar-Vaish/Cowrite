@@ -22,7 +22,7 @@ export function refreshCookieOptions() {
   return {
     httpOnly: true,
     secure: !isDev,
-    sameSite: (isDev ? "lax" : "none") as "lax" | "none",
+    sameSite: "lax" as const,
     path: REFRESH_COOKIE_PATH,
   };
 }
