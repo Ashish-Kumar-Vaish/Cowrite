@@ -158,18 +158,24 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
         },
         () => {
           if (!controller.signal.aborted && !editor.isDestroyed) {
-            if (isMultiBlock && bufferedText.trim().length > 0) {
-              const paragraphs = textToParagraphNodes(bufferedText);
+            if (isMultiBlock) {
+              if (bufferedText.trim().length > 0) {
+                const paragraphs = textToParagraphNodes(bufferedText);
 
-              editor
-                .chain()
-                .focus()
-                .deleteRange({ from: pos.from, to: pos.to })
-                .insertContentAt(pos.from, paragraphs)
-                .run();
+                editor
+                  .chain()
+                  .focus()
+                  .deleteRange({ from: pos.from, to: pos.to })
+                  .insertContentAt(pos.from, paragraphs)
+                  .run();
+
+                toast("Improved writing successfully", "success");
+              } else {
+                toast("AI returned an empty response", "error");
+              }
+            } else {
+              toast("Improved writing successfully", "success");
             }
-
-            toast("Improved writing successfully", "success");
           }
 
           cleanup();

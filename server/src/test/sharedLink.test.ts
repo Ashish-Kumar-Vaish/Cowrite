@@ -70,6 +70,7 @@ const outsider = {
 let ownerToken: string;
 let joinerToken: string;
 let outsiderToken: string;
+let joinerId: string;
 let documentId: string;
 let linkId: string;
 let linkToken: string;
@@ -98,6 +99,7 @@ beforeAll(async () => {
   ownerToken = ownerRes.body.token;
   joinerToken = joinerRes.body.token;
   outsiderToken = outsiderRes.body.token;
+  joinerId = joinerRes.body.user.id;
 
   const docRes = await request
     .post("/api/document")
@@ -305,6 +307,114 @@ describe("Shared Links", () => {
 
       expect(res.status).toBe(404);
     });
+  });
+
+  describe("Removed collaborator link block", () => {
+    let tempDocId: string;
+    let activeToken: string;
+
+    beforeAll(async () => {
+      const docRes = await request
+        .post("/api/document")
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ title: "Revoked Link Block Doc" });
+
+      expect(docRes.status).toBe(201);
+      tempDocId = docRes.body.id;
+
+      const linkRes = await request
+        .post(`/api/shared-link/${tempDocId}`)
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ role: "EDITOR" });
+
+      expect(linkRes.status).toBe(201);
+      activeToken = linkRes.body.token;
+
+      const addRes = await request
+        .post(`/api/document/${tempDocId}/collaborator`)
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ userId: joinerId, role: "VIEWER" });
+
+      expect([200, 201]).toContain(addRes.status);
+
+      const removeRes = await request
+        .delete(`/api/document/${tempDocId}/collaborator/${joinerId}`)
+        .set("Authorization", `Bearer ${ownerToken}`);
+
+      expect(removeRes.status).toBe(200);
+    });
+
+    afterAll(async () => {
+      await prisma.document.delete({ where: { id: tempDocId } });
+    });
+
+    it("blocks a removed collaborator from rejoining via an active shared link", async () => {
+      const res = await request
+        .post(`/api/shared-link/join/${activeToken}`)
+        .set("Authorization", `Bearer ${joinerToken}`);
+
+      expect(res.status).toBe(403);
+    });
+
+    it("keeps the active shared link working for other users", async () => {
+      const res = await request
+        .post(`/api/shared-link/join/${activeToken}`)
+        .set("Authorization", `Bearer ${outsiderToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.documentId).toBe(tempDocId);
+    });
+
+    it("clears the block when the owner manually re-adds the collaborator", async () => {
+      const reAddRes = await request
+        .post(`/api/document/${tempDocId}/collaborator`)
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ userId: joinerId, role: "VIEWER" });
+
+      expect([200, 201]).toContain(reAddRes.status);
+
+      const joinRes = await request
+        .post(`/api/shared-link/join/${activeToken}`)
+        .set("Authorization", `Bearer ${joinerToken}`);
+
+      expect(joinRes.status).toBe(200);
+      expect(joinRes.body.documentId).toBe(tempDocId);
+    }, 10_000);
+
+    it("clears the block when the owner approves an access request", async () => {
+      const removeRes = await request
+        .delete(`/api/document/${tempDocId}/collaborator/${joinerId}`)
+        .set("Authorization", `Bearer ${ownerToken}`);
+
+      expect(removeRes.status).toBe(200);
+
+      const blockedRes = await request
+        .post(`/api/shared-link/join/${activeToken}`)
+        .set("Authorization", `Bearer ${joinerToken}`);
+
+      expect(blockedRes.status).toBe(403);
+
+      const reqRes = await request
+        .post(`/api/access-request/${tempDocId}`)
+        .set("Authorization", `Bearer ${joinerToken}`)
+        .send({ requestedRole: "VIEWER" });
+
+      expect(reqRes.status).toBe(201);
+
+      const approveRes = await request
+        .put(`/api/access-request/${reqRes.body.id}/approve`)
+        .set("Authorization", `Bearer ${ownerToken}`)
+        .send({ role: "VIEWER" });
+
+      expect(approveRes.status).toBe(200);
+
+      const joinRes = await request
+        .post(`/api/shared-link/join/${activeToken}`)
+        .set("Authorization", `Bearer ${joinerToken}`);
+
+      expect(joinRes.status).toBe(200);
+      expect(joinRes.body.documentId).toBe(tempDocId);
+    }, 15_000);
   });
 
   describe("Expired shared links", () => {

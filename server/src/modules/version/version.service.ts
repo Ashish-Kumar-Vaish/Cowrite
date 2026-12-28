@@ -92,6 +92,8 @@ export const versionService = {
     const currentTitle = version.document.title;
     let effectiveTitle = currentTitle;
     let previousContent = version.document.content;
+    let previousBody = "";
+    let restoredBody = "";
     let restoredContent = "";
 
     const canUseDirectConnection =
@@ -130,8 +132,10 @@ export const versionService = {
         }
 
         const meta = baseYdoc.getMap<string | number>("meta");
+        previousBody = baseYdoc.getXmlFragment("default").toString();
 
         replaceFragmentContent(baseYdoc, incomingYdoc);
+        restoredBody = baseYdoc.getXmlFragment("default").toString();
 
         if (canUseDirectConnection) {
           const liveTitle = meta.get("title");
@@ -152,7 +156,7 @@ export const versionService = {
 
       const now = Date.now();
       const shouldSavePreRestore =
-        Boolean(previousContent) && previousContent !== restoredContent;
+        Boolean(previousContent) && previousBody !== restoredBody;
 
       // Persist the pre-restore backup BEFORE mutating the live Yjs document.
       if (shouldSavePreRestore) {
