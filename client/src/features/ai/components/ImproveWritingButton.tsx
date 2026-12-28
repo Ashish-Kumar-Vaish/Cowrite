@@ -26,10 +26,11 @@ const GeminiIcon = ({ size = 15 }: { size?: number | string }) => (
   </svg>
 );
 
-function textToContentNodes(text: string) {
+type InlineNode = { type: "text"; text: string } | { type: "hardBreak" };
+
+function textToInlineNodes(text: string): InlineNode[] {
   const parts = text.split(/\r?\n/);
-  const nodes: Array<{ type: "text"; text: string } | { type: "hardBreak" }> =
-    [];
+  const nodes: InlineNode[] = [];
 
   parts.forEach((part, index) => {
     if (index > 0) {
@@ -42,6 +43,18 @@ function textToContentNodes(text: string) {
   });
 
   return nodes;
+}
+
+function textToParagraphNodes(text: string) {
+  const blocks = text.split(/\r?\n{2,}/);
+
+  return blocks.map((block) => {
+    const content = textToInlineNodes(block);
+
+    return content.length > 0
+      ? { type: "paragraph" as const, content }
+      : { type: "paragraph" as const };
+  });
 }
 
 export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
@@ -64,7 +77,8 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
       return;
     }
 
-    const { from, to } = editor.state.selection;
+    const { from, to, $from, $to } = editor.state.selection;
+    const isMultiBlock = !$from.sameParent($to);
     const selectedText = editor.state.doc.textBetween(from, to, "\n\n");
 
     if (!selectedText.trim()) {
@@ -79,6 +93,7 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
 
     const pos = { from, to, insertPos: from };
     let hasDeletedOriginal = false;
+    let bufferedText = "";
 
     const handleTransaction = ({
       transaction,
@@ -120,6 +135,11 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
             return;
           }
 
+          if (isMultiBlock) {
+            bufferedText += chunk;
+            return;
+          }
+
           if (!hasDeletedOriginal) {
             editor
               .chain()
@@ -130,14 +150,25 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
             hasDeletedOriginal = true;
           }
 
-          const nodes = textToContentNodes(chunk);
+          const nodes = textToInlineNodes(chunk);
 
           if (nodes.length > 0) {
             editor.chain().insertContentAt(pos.insertPos, nodes).run();
           }
         },
         () => {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && !editor.isDestroyed) {
+            if (isMultiBlock && bufferedText.trim().length > 0) {
+              const paragraphs = textToParagraphNodes(bufferedText);
+
+              editor
+                .chain()
+                .focus()
+                .deleteRange({ from: pos.from, to: pos.to })
+                .insertContentAt(pos.from, paragraphs)
+                .run();
+            }
+
             toast("Improved writing successfully", "success");
           }
 
@@ -148,13 +179,13 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
           if (!controller.signal.aborted) {
             toast(getErrorMessage(err, "Failed to improve writing"), "error");
 
-            // On error restore the original text if it was deleted
-            if (hasDeletedOriginal && !editor.isDestroyed) {
+            // On error restore the original inline text if it was already deleted
+            if (!isMultiBlock && hasDeletedOriginal && !editor.isDestroyed) {
               editor
                 .chain()
                 .focus()
                 .deleteRange({ from: pos.from, to: pos.insertPos })
-                .insertContentAt(pos.from, textToContentNodes(selectedText))
+                .insertContentAt(pos.from, textToInlineNodes(selectedText))
                 .run();
             }
           }

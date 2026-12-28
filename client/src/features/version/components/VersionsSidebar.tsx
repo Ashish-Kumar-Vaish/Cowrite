@@ -24,6 +24,9 @@ interface VersionsSidebarProps {
   onRestore: (version: Version) => void;
 }
 
+const getAuthorName = (version: Version) =>
+  version.author?.name ?? "Deleted user";
+
 const groupVersionsByDate = (versions: Version[]) => {
   const groups: { [key: string]: Version[] } = {};
 
@@ -255,13 +258,13 @@ export function VersionsSidebar({
 
                     <div className="flex items-center gap-2 ml-7">
                       <Avatar
-                        name={mainVersion.author.name}
-                        avatar={mainVersion.author.avatar}
+                        name={getAuthorName(mainVersion)}
+                        avatar={mainVersion.author?.avatar ?? null}
                         className="w-5 h-5 border border-black"
                       />
 
                       <p className="text-xs font-medium text-black/40">
-                        {mainVersion.author.name}
+                        {getAuthorName(mainVersion)}
                       </p>
                     </div>
 
@@ -297,13 +300,13 @@ export function VersionsSidebar({
 
                         <div className="flex items-center gap-2">
                           <Avatar
-                            name={sub.author.name}
-                            avatar={sub.author.avatar}
+                            name={getAuthorName(sub)}
+                            avatar={sub.author?.avatar ?? null}
                             className="w-5 h-5 border border-black"
                           />
 
                           <p className="text-xs font-medium text-black/40">
-                            {sub.author.name}
+                            {getAuthorName(sub)}
                           </p>
                         </div>
 

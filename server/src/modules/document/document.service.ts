@@ -340,9 +340,14 @@ export const documentService = {
     }
 
     try {
-      const created = await prisma.collaborator.create({
-        data: { documentId, userId: data.userId, role: data.role },
-      });
+      const [created] = await prisma.$transaction([
+        prisma.collaborator.create({
+          data: { documentId, userId: data.userId, role: data.role },
+        }),
+        prisma.revokedCollaborator.deleteMany({
+          where: { documentId, userId: data.userId },
+        }),
+      ]);
 
       await notifyPermissionsChanged(documentId);
 
@@ -396,6 +401,15 @@ export const documentService = {
 
       await tx.documentView.deleteMany({
         where: { documentId, userId: collaboratorUserId },
+      });
+
+      // Keep active invite links working for others, but block this removed user from rejoining via link.
+      await tx.revokedCollaborator.upsert({
+        where: {
+          documentId_userId: { documentId, userId: collaboratorUserId },
+        },
+        update: { revokedAt: new Date() },
+        create: { documentId, userId: collaboratorUserId },
       });
 
       return { success: true };

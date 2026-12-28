@@ -39,14 +39,15 @@ model User {
   geminiApiKey  String?
   geminiKeyHint String?
 
-  documents      Document[]
-  collaborations Collaborator[]
-  comments       Comment[]
-  versions       DocumentVersion[]
-  sharedLinks    SharedLink[]
-  accessRequests AccessRequest[]
-  documentViews  DocumentView[]
-  refreshTokens  RefreshToken[]
+  documents             Document[]
+  collaborations        Collaborator[]
+  revokedCollaborations RevokedCollaborator[]
+  comments              Comment[]
+  versions              DocumentVersion[]
+  sharedLinks           SharedLink[]
+  accessRequests        AccessRequest[]
+  documentViews         DocumentView[]
+  refreshTokens         RefreshToken[]
 }
 
 model RefreshToken {
@@ -76,13 +77,14 @@ model Document {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  owner          User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  collaborators  Collaborator[]
-  comments       Comment[]
-  versions       DocumentVersion[]
-  sharedLinks    SharedLink[]
-  accessRequests AccessRequest[]
-  views          DocumentView[]
+  owner                User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  collaborators        Collaborator[]
+  revokedCollaborators RevokedCollaborator[]
+  comments             Comment[]
+  versions             DocumentVersion[]
+  sharedLinks          SharedLink[]
+  accessRequests       AccessRequest[]
+  views                DocumentView[]
 
   @@index([ownerId, updatedAt])
   @@index([updatedAt])
@@ -100,6 +102,17 @@ model Collaborator {
 
   @@unique([documentId, userId])
   @@index([userId])
+}
+
+model RevokedCollaborator {
+  documentId String
+  userId     String
+  revokedAt  DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, userId])
 }
 
 model Comment {
@@ -124,14 +137,14 @@ model Comment {
 model DocumentVersion {
   id            String   @id @default(cuid())
   documentId    String
-  authorId      String
+  authorId      String?
   content       String
   title         String
   changeSummary String?
   createdAt     DateTime @default(now())
 
   document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  author   User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  author   User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
 }
 
 model SharedLink {

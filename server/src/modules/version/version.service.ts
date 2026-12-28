@@ -94,117 +94,132 @@ export const versionService = {
     let previousContent = version.document.content;
     let restoredContent = "";
 
+    const canUseDirectConnection =
+      Boolean(collaborationServer.hocuspocus) &&
+      collaborationServer.hocuspocus.documents.has(documentId);
+
+    let connection;
+
     try {
-      const canUseDirectConnection =
-        Boolean(collaborationServer.hocuspocus) &&
-        collaborationServer.hocuspocus.documents.has(documentId);
-
       if (canUseDirectConnection) {
-        let connection;
+        connection =
+          await collaborationServer.hocuspocus.openDirectConnection(documentId);
 
-        try {
-          connection =
-            await collaborationServer.hocuspocus.openDirectConnection(
-              documentId,
-            );
+        // Read current live state without mutating it yet.
+        await connection.transact((liveDoc) => {
+          previousContent = Buffer.from(
+            Y.encodeStateAsUpdate(liveDoc),
+          ).toString("base64");
 
-          await connection.transact((liveDoc) => {
-            // Snapshot the current live state before overwriting so recent edits aren't lost.
-            previousContent = Buffer.from(
-              Y.encodeStateAsUpdate(liveDoc),
-            ).toString("base64");
+          const liveTitle = liveDoc
+            .getMap<string | number>("meta")
+            .get("title");
 
-            const meta = liveDoc.getMap<string | number>("meta");
-            const liveTitle = meta.get("title");
-
-            replaceFragmentContent(liveDoc, incomingYdoc);
-
-            // Preserve a fresher live Yjs rename instead of rolling it back to a stale DB title.
-            if (typeof liveTitle === "string" && liveTitle.trim().length > 0) {
-              effectiveTitle = liveTitle;
-            } else {
-              meta.set("title", currentTitle);
-            }
-
-            restoredContent = Buffer.from(
-              Y.encodeStateAsUpdate(liveDoc),
-            ).toString("base64");
-          });
-        } finally {
-          if (connection) {
-            await connection.disconnect().catch((disconnectErr) => {
-              logger.error(
-                { err: disconnectErr, documentId, versionId },
-                "Failed to disconnect direct Hocuspocus connection after restore",
-              );
-            });
+          if (typeof liveTitle === "string" && liveTitle.trim().length > 0) {
+            effectiveTitle = liveTitle;
           }
+        });
+      }
+
+      // Compute candidate restored state in memory first.
+      const baseYdoc = new Y.Doc();
+
+      try {
+        if (previousContent) {
+          Y.applyUpdate(baseYdoc, Buffer.from(previousContent, "base64"));
         }
-      } else {
-        const baseYdoc = new Y.Doc();
 
-        try {
-          if (version.document.content) {
-            Y.applyUpdate(
-              baseYdoc,
-              Buffer.from(version.document.content, "base64"),
-            );
+        const meta = baseYdoc.getMap<string | number>("meta");
+
+        replaceFragmentContent(baseYdoc, incomingYdoc);
+
+        if (canUseDirectConnection) {
+          const liveTitle = meta.get("title");
+
+          if (!(typeof liveTitle === "string" && liveTitle.trim().length > 0)) {
+            meta.set("title", currentTitle);
           }
-
-          const meta = baseYdoc.getMap<string | number>("meta");
-
-          replaceFragmentContent(baseYdoc, incomingYdoc);
+        } else {
           meta.set("title", currentTitle);
+        }
+
+        restoredContent = Buffer.from(Y.encodeStateAsUpdate(baseYdoc)).toString(
+          "base64",
+        );
+      } finally {
+        baseYdoc.destroy();
+      }
+
+      const now = Date.now();
+      const shouldSavePreRestore =
+        Boolean(previousContent) && previousContent !== restoredContent;
+
+      // Persist the pre-restore backup BEFORE mutating the live Yjs document.
+      if (shouldSavePreRestore) {
+        await prisma.documentVersion.create({
+          data: {
+            documentId,
+            authorId: userId,
+            title: effectiveTitle,
+            content: previousContent,
+            changeSummary: "Saved automatically before restore",
+            createdAt: new Date(now - 1),
+          },
+        });
+      }
+
+      if (connection) {
+        await connection.transact((liveDoc) => {
+          const meta = liveDoc.getMap<string | number>("meta");
+          const liveTitle = meta.get("title");
+
+          replaceFragmentContent(liveDoc, incomingYdoc);
+
+          // Preserve a fresher live Yjs rename instead of rolling it back to a stale DB title.
+          if (typeof liveTitle === "string" && liveTitle.trim().length > 0) {
+            effectiveTitle = liveTitle;
+          } else {
+            meta.set("title", currentTitle);
+          }
 
           restoredContent = Buffer.from(
-            Y.encodeStateAsUpdate(baseYdoc),
+            Y.encodeStateAsUpdate(liveDoc),
           ).toString("base64");
-        } finally {
-          baseYdoc.destroy();
-        }
+        });
       }
+
+      const [restoredDocument] = await prisma.$transaction([
+        prisma.document.update({
+          where: { id: documentId },
+          data: {
+            content: restoredContent,
+          },
+        }),
+        prisma.documentVersion.create({
+          data: {
+            documentId,
+            authorId: userId,
+            title: effectiveTitle,
+            content: restoredContent,
+            changeSummary: `Restored from version (${dateStr})`,
+            createdAt: new Date(now),
+          },
+        }),
+      ]);
+
+      return restoredDocument;
     } finally {
       incomingYdoc.destroy();
+
+      if (connection) {
+        await connection.disconnect().catch((disconnectErr) => {
+          logger.error(
+            { err: disconnectErr, documentId, versionId },
+            "Failed to disconnect direct Hocuspocus connection after restore",
+          );
+        });
+      }
     }
-
-    const now = Date.now();
-    const shouldSavePreRestore =
-      Boolean(previousContent) && previousContent !== restoredContent;
-
-    const [restoredDocument] = await prisma.$transaction([
-      prisma.document.update({
-        where: { id: documentId },
-        data: {
-          content: restoredContent,
-        },
-      }),
-      ...(shouldSavePreRestore
-        ? [
-            prisma.documentVersion.create({
-              data: {
-                documentId,
-                authorId: userId,
-                title: effectiveTitle,
-                content: previousContent,
-                changeSummary: "Saved automatically before restore",
-                createdAt: new Date(now - 1),
-              },
-            }),
-          ]
-        : []),
-      prisma.documentVersion.create({
-        data: {
-          documentId,
-          authorId: userId,
-          title: effectiveTitle,
-          content: restoredContent,
-          changeSummary: `Restored from version (${dateStr})`,
-          createdAt: new Date(now),
-        },
-      }),
-    ]);
-
-    return restoredDocument;
   },
 
   async deleteVersion(versionId: string, userId: string) {

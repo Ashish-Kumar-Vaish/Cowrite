@@ -143,7 +143,7 @@ createdb -h localhost -p 5433 -U postgres Cowrite_test
 npm test
 ```
 
-Migrations are applied automatically before the suite runs. AI tests mock the Gemini SDK, so no API key or network access is needed. There are 291 tests across 12 files. Export (PDF/DOCX) and avatar upload are not covered, since they require a real Playwright browser install and real Cloudinary credentials respectively.
+Migrations are applied automatically before the suite runs. AI tests mock the Gemini SDK, so no API key or network access is needed. There are 293 tests across 12 files. Export (PDF/DOCX) and avatar upload are not covered, since they require a real Playwright browser install and real Cloudinary credentials respectively.
 
 The suite logs every rejected request at `WARN`/`ERROR` level (403s, 409s, and the simulated 500/503 Gemini failures in the AI tests). That's expected. Those are the negative-path tests asserting access control and error handling actually work, not failures. Look at the final `Test Files` / `Tests` summary line, not the log noise above it.
 

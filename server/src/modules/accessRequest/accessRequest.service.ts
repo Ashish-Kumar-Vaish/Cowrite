@@ -127,7 +127,7 @@ export const accessRequestService = {
     }
 
     try {
-      // create collaborator and update request in one transaction
+      // create collaborator, clear any revoked block, and update request in one transaction
       await prisma.$transaction([
         prisma.collaborator.upsert({
           where: {
@@ -141,6 +141,12 @@ export const accessRequestService = {
             documentId: request.documentId,
             userId: request.userId,
             role,
+          },
+        }),
+        prisma.revokedCollaborator.deleteMany({
+          where: {
+            documentId: request.documentId,
+            userId: request.userId,
           },
         }),
         prisma.accessRequest.update({

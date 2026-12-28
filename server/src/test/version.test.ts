@@ -44,7 +44,10 @@ let viewerId: string;
 let documentId: string;
 let versionId: string;
 
-function createVersionContent(title: string): string {
+function createVersionContent(
+  title: string,
+  bodyText = "Historical document body",
+): string {
   const ydoc = new Y.Doc();
 
   ydoc.getMap<string | number>("meta").set("title", title);
@@ -52,7 +55,7 @@ function createVersionContent(title: string): string {
   const paragraph = new Y.XmlElement("paragraph");
   const text = new Y.XmlText();
 
-  text.insert(0, "Historical document body");
+  text.insert(0, bodyText);
   paragraph.insert(0, [text]);
 
   ydoc.getXmlFragment("default").insert(0, [paragraph]);
@@ -274,6 +277,51 @@ describe("Versions", () => {
 
       expect(res.status).toBe(401);
     });
+
+    it("should preserve version snapshots when their author deletes their account", async () => {
+      const tempUser = await prisma.user.create({
+        data: {
+          name: "Deleted Author",
+          username: "deletedversionauthor",
+          email: "deletedversionauthor@example.com",
+          password: "hashed-password",
+        },
+      });
+
+      const authoredVersion = await prisma.documentVersion.create({
+        data: {
+          documentId,
+          authorId: tempUser.id,
+          title: "Version By Deleted User",
+          content: versionContent,
+        },
+      });
+
+      try {
+        await prisma.user.delete({ where: { id: tempUser.id } });
+
+        const res = await request
+          .get(`/api/version/${documentId}`)
+          .set("Authorization", `Bearer ${ownerToken}`);
+
+        expect(res.status).toBe(200);
+
+        const kept = res.body.find(
+          (v: { id: string }) => v.id === authoredVersion.id,
+        );
+
+        expect(kept).toBeDefined();
+        expect(kept.authorId).toBeNull();
+        expect(kept.author).toBeNull();
+      } finally {
+        await prisma.documentVersion
+          .delete({ where: { id: authoredVersion.id } })
+          .catch(() => {});
+        await prisma.user
+          .delete({ where: { id: tempUser.id } })
+          .catch(() => {});
+      }
+    });
   });
 
   describe("PUT /api/version/:id/restore", () => {
@@ -297,6 +345,63 @@ describe("Versions", () => {
         .set("Authorization", `Bearer ${editorToken}`);
 
       expect(res.status).toBe(200);
+    });
+
+    it("should save a pre-restore snapshot before overwriting different content", async () => {
+      const tempDoc = await prisma.document.create({
+        data: {
+          title: "Pre-restore Backup Doc",
+          ownerId,
+          content: createVersionContent(
+            "Pre-restore Backup Doc",
+            "Latest unsaved edits",
+          ),
+        },
+      });
+
+      try {
+        const oldVersion = await prisma.documentVersion.create({
+          data: {
+            documentId: tempDoc.id,
+            authorId: ownerId,
+            title: "Pre-restore Backup Doc",
+            content: createVersionContent(
+              "Pre-restore Backup Doc",
+              "Older body",
+            ),
+          },
+        });
+
+        const res = await request
+          .put(`/api/version/${oldVersion.id}/restore`)
+          .set("Authorization", `Bearer ${ownerToken}`);
+
+        expect(res.status).toBe(200);
+
+        const versions = await prisma.documentVersion.findMany({
+          where: { documentId: tempDoc.id },
+          orderBy: { createdAt: "desc" },
+        });
+
+        const restored = versions.find((v) =>
+          v.changeSummary?.startsWith("Restored from version"),
+        );
+        const backup = versions.find(
+          (v) => v.changeSummary === "Saved automatically before restore",
+        );
+
+        expect(restored).toBeDefined();
+        expect(backup).toBeDefined();
+        expect(readBodyFromContent(backup!.content)).toContain(
+          "Latest unsaved edits",
+        );
+        expect(readBodyFromContent(restored!.content)).toContain("Older body");
+        expect(backup!.createdAt.getTime()).toBeLessThan(
+          restored!.createdAt.getTime(),
+        );
+      } finally {
+        await prisma.document.delete({ where: { id: tempDoc.id } });
+      }
     });
 
     it("should preserve the current document title, permissionsVersion, and historical body when restoring", async () => {

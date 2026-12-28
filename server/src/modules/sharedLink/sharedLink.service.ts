@@ -1,7 +1,7 @@
 import { Prisma } from "../../../generated/prisma/client.js";
 import { assertOwnerAccess } from "../../access/documentAccess.js";
 import { prisma } from "../../config/db.js";
-import { ConflictError, NotFoundError } from "../../error.js";
+import { ConflictError, ForbiddenError, NotFoundError } from "../../error.js";
 import { notifyPermissionsChanged } from "../../websocket/collaboration.js";
 import type { CreateSharedLinkInput } from "./sharedLink.schema.js";
 
@@ -90,6 +90,16 @@ export const sharedLinkService = {
     // Owner doesn't need to join their own doc
     if (link.document.ownerId === userId) {
       return { documentId: link.document.id };
+    }
+
+    const revoked = await prisma.revokedCollaborator.findUnique({
+      where: {
+        documentId_userId: { documentId: link.documentId, userId },
+      },
+    });
+
+    if (revoked) {
+      throw new ForbiddenError("You were removed from this document");
     }
 
     // Already a collaborator so just redirect to the document
