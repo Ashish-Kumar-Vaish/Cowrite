@@ -57,7 +57,8 @@ export function useProfileActions() {
       newPassword: next,
     });
 
-    toast("Password updated successfully", "success");
+    clearSession();
+    toast("Password updated. Please sign in again.", "success");
   };
 
   const handleLogout = async () => {

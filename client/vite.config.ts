@@ -16,12 +16,7 @@ export default defineConfig({
     }),
   ],
   optimizeDeps: {
-    include: [
-      "@tiptap/extension-collaboration",
-      "@tiptap/extension-collaboration-cursor",
-      "yjs",
-      "@hocuspocus/provider",
-    ],
+    include: ["@tiptap/extension-collaboration", "yjs", "@hocuspocus/provider"],
   },
   server: {
     host: true,

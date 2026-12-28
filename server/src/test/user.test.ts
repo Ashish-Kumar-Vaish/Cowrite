@@ -229,16 +229,23 @@ describe("User", () => {
       });
 
       expect(loginRes.status).toBe(200);
+      const sessionToken = loginRes.body.token as string;
 
       const res = await request
         .put("/api/user/me/password")
-        .set("Authorization", `Bearer ${userToken}`)
+        .set("Authorization", `Bearer ${sessionToken}`)
         .send({
           currentPassword: user.password,
           newPassword: "newpassword123",
         });
 
       expect(res.status).toBe(200);
+
+      const meRes = await request
+        .get("/api/auth/me")
+        .set("Authorization", `Bearer ${sessionToken}`);
+
+      expect(meRes.status).toBe(401);
 
       const refreshRes = await sessionAgent
         .post("/api/auth/refresh")

@@ -278,8 +278,8 @@ export function AboutPage() {
                 <p className="font-black text-3xl">CRDTs</p>
 
                 <p className="text-sm font-medium text-black/65 leading-relaxed">
-                  Powered by Yjs - the same conflict-free sync used by Notion,
-                  Linear, and Figma.
+                  Powered by Yjs, the same CRDT library used by Evernote,
+                  Linear, Proton Docs, and AWS SageMaker.
                 </p>
               </div>
             </div>

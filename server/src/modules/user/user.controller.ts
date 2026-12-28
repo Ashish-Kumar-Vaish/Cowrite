@@ -80,9 +80,12 @@ export const userController = {
     try {
       const data = req.body as UpdatePasswordInput;
 
-      await userService.updatePassword(req.userId!, data);
+      await userService.updatePassword(req.userId!, data, req.token!);
+      clearRefreshCookie(res);
 
-      return res.status(200).json({ message: "Password updated" });
+      return res
+        .status(200)
+        .json({ message: "Password updated. Please sign in again." });
     } catch (error) {
       next(error);
     }

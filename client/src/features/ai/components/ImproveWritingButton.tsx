@@ -26,6 +26,24 @@ const GeminiIcon = ({ size = 15 }: { size?: number | string }) => (
   </svg>
 );
 
+function textToContentNodes(text: string) {
+  const parts = text.split(/\r?\n/);
+  const nodes: Array<{ type: "text"; text: string } | { type: "hardBreak" }> =
+    [];
+
+  parts.forEach((part, index) => {
+    if (index > 0) {
+      nodes.push({ type: "hardBreak" });
+    }
+
+    if (part.length > 0) {
+      nodes.push({ type: "text", text: part });
+    }
+  });
+
+  return nodes;
+}
+
 export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
   const { user } = useAuth();
   const toast = useToast();
@@ -47,7 +65,7 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
     }
 
     const { from, to } = editor.state.selection;
-    const selectedText = editor.state.doc.textBetween(from, to, " ");
+    const selectedText = editor.state.doc.textBetween(from, to, "\n\n");
 
     if (!selectedText.trim()) {
       return;
@@ -112,7 +130,11 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
             hasDeletedOriginal = true;
           }
 
-          editor.chain().insertContentAt(pos.insertPos, chunk).run();
+          const nodes = textToContentNodes(chunk);
+
+          if (nodes.length > 0) {
+            editor.chain().insertContentAt(pos.insertPos, nodes).run();
+          }
         },
         () => {
           if (!controller.signal.aborted) {
@@ -132,7 +154,7 @@ export function ImproveWritingButton({ editor }: { editor: Editor | null }) {
                 .chain()
                 .focus()
                 .deleteRange({ from: pos.from, to: pos.insertPos })
-                .insertContentAt(pos.from, selectedText)
+                .insertContentAt(pos.from, textToContentNodes(selectedText))
                 .run();
             }
           }

@@ -18,6 +18,31 @@ import { redis } from "../../config/redis.js";
 import { logger } from "../../config/logger.js";
 import { encryptSecret } from "../../utils/crypto.js";
 
+async function blacklistAccessToken(token: string, userId: string) {
+  const decoded = jwt.decode(token) as { exp?: number } | null;
+
+  if (!decoded?.exp) {
+    return;
+  }
+
+  const ttl = decoded.exp - Math.floor(Date.now() / 1000);
+
+  if (ttl <= 0) {
+    return;
+  }
+
+  try {
+    if (redis.status === "ready") {
+      await redis.set(`blacklist:${token}`, "1", "EX", ttl);
+    }
+  } catch (err) {
+    logger.warn(
+      { err, userId },
+      "Redis unavailable while blacklisting access token",
+    );
+  }
+}
+
 export const userService = {
   async getPublicProfile(username: string) {
     const user = await prisma.user.findUnique({
@@ -207,7 +232,11 @@ export const userService = {
     }
   },
 
-  async updatePassword(userId: string, data: UpdatePasswordInput) {
+  async updatePassword(
+    userId: string,
+    data: UpdatePasswordInput,
+    token: string,
+  ) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
 
     if (!user) {
@@ -253,6 +282,8 @@ export const userService = {
         "Failed to mark revoked families in Redis after password update",
       );
     }
+
+    await blacklistAccessToken(token, userId);
   },
 
   async deleteAccount(userId: string, token: string) {
@@ -269,24 +300,7 @@ export const userService = {
       throw err;
     }
 
-    const decoded = jwt.decode(token) as { exp?: number } | null;
-
-    if (decoded?.exp) {
-      const ttl = decoded.exp - Math.floor(Date.now() / 1000);
-
-      if (ttl > 0) {
-        try {
-          if (redis.status === "ready") {
-            await redis.set(`blacklist:${token}`, "1", "EX", ttl);
-          }
-        } catch (err) {
-          logger.warn(
-            { err, userId },
-            "Redis unavailable while blacklisting deleted account token",
-          );
-        }
-      }
-    }
+    await blacklistAccessToken(token, userId);
 
     return { success: true };
   },
